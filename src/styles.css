@@ -1538,6 +1538,11 @@ textarea {
   font-weight: 700;
 }
 
+.api-key-description {
+  color: #68766f;
+  font-size: 12px;
+}
+
 .api-key-control {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

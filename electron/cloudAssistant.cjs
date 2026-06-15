@@ -47,10 +47,10 @@ function completionText(payload) {
 
 async function runCloudAssistant(request, settings = {}) {
   const preset = providerPresets[request.provider];
-  if (!preset) throw new Error("\u672a\u77e5\u4e91\u7aef\u6a21\u578b\u3002");
+  if (!preset) throw new Error("ASSISTANT_UNKNOWN_PROVIDER");
 
   const apiKey = providerApiKey(request.provider, settings);
-  if (!apiKey) throw new Error(`${preset.label} \u6a21\u578b\u4e0d\u53ef\u7528\uff1a\u8bf7\u5148\u5728\u8bbe\u7f6e\u4e2d\u586b\u5199 API key\u3002`);
+  if (!apiKey) throw new Error(`ASSISTANT_API_KEY_MISSING:${preset.label}`);
 
   const system =
     request.mode === "translate"
@@ -79,11 +79,11 @@ async function runCloudAssistant(request, settings = {}) {
 
   if (!response.ok) {
     const detail = await response.text();
-    throw new Error(detail || `\u4e91\u7aef\u8bf7\u6c42\u5931\u8d25\uff1a${response.status}`);
+    throw new Error(detail || `ASSISTANT_REQUEST_FAILED:${response.status}`);
   }
 
   const text = completionText(await response.json());
-  if (!text) throw new Error("\u4e91\u7aef\u8fd4\u56de\u4e3a\u7a7a\u3002");
+  if (!text) throw new Error("ASSISTANT_EMPTY_RESPONSE");
   return text;
 }
 

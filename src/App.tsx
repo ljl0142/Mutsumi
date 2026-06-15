@@ -1,4 +1,5 @@
 ﻿import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext } from "react";
 import type { CSSProperties, ReactNode, TextareaHTMLAttributes } from "react";
 import {
   Bot,
@@ -81,7 +82,174 @@ type AnnotationGeometry = {
 };
 
 type AppTheme = "default";
-type AppLanguage = "zh";
+type AppLanguage = "zh" | "en";
+type FreeQuota = { month: string; used: number; limit: number; remaining: number };
+
+const appLanguageStorageKey = "mutsumi:app-language";
+
+function loadAppLanguage(): AppLanguage {
+  const saved = window.localStorage.getItem(appLanguageStorageKey);
+  return saved === "en" ? "en" : "zh";
+}
+
+type TranslationParams = Record<string, string | number>;
+
+const englishTranslations: Record<string, string> = {
+  localWorkspace: "Local PDF reading workspace",
+  settings: "Settings",
+  openPdf: "Open PDF",
+  exportPdf: "Export PDF",
+  previousPage: "Previous page",
+  pageNumber: "Page number",
+  nextPage: "Next page",
+  zoomOut: "Zoom out",
+  zoomIn: "Zoom in",
+  rotate: "Rotate",
+  viewMode: "View mode",
+  pages: "Pages",
+  singlePage: "Single",
+  doublePage: "Double",
+  navigation: "Navigation",
+  paged: "Paged",
+  scroll: "Scroll",
+  annotationToolbar: "Annotation toolbar",
+  annotationColor: "Annotation color {color}",
+  highlight: "Highlight",
+  underline: "Underline",
+  select: "Select",
+  toggleToolsPanel: "Toggle tools panel",
+  thumbnails: "Thumbnails",
+  searchDocument: "Search document",
+  translateAndAsk: "Translate and ask",
+  toggleNotesPanel: "Toggle notes panel",
+  page: "Page {page}",
+  pageNotes: "Notes on page {page}",
+  itemCount: "{count} items",
+  noteHint: "Click the small icon at the lower right of a highlight to create a note here.",
+  deleteNote: "Delete note",
+  notePlaceholder: "Record your understanding, questions, or derivations as if writing in the margin",
+  openPdfHeading: "Open a PDF to start reading",
+  openPdfDescription: "Drag a file into the window or choose one locally. Files are processed only on this device.",
+  choosePdf: "Choose PDF",
+  loading: "Loading...",
+  linkedNote: "Linked to note {index} in the right panel",
+  annotationWithoutNote: "Annotation without a note",
+  addNote: "Add note",
+  addOrOpenNote: "Add or open note",
+  note: "Note",
+  deleteAnnotation: "Delete annotation",
+  delete: "Delete",
+  changeColor: "Change color",
+  openNoteSheet: "Open note sheet",
+  currentPageSheets: "Note sheets on current page",
+  collapseNoteSheet: "Collapse note sheet",
+  emptyNoteSheet: "No note sheet yet. Click Add to record derivations, code, or formulas.",
+  resizeNoteSheet: "Drag to resize the note sheet",
+  deleteNoteSheet: "Delete note sheet",
+  copy: "Copy",
+  translate: "Translate",
+  ask: "Ask",
+  localPreferences: "Local preferences and model configuration",
+  closeSettings: "Close settings",
+  theme: "Theme",
+  defaultThemeOnly: "Only the default theme is currently available",
+  defaultTheme: "Default",
+  language: "Language",
+  chooseLanguage: "Choose the interface language",
+  interfaceLanguage: "Interface language",
+  api: "API",
+  apiDescription: "Used for cloud translation and questions",
+  freeQuota: "Mutsumi free quota",
+  freeQuotaRemaining: "{remaining} of {limit} requests remaining this month",
+  freeQuotaUnavailable: "Free quota is currently unavailable",
+  defaultFreeModel: "Qwen is used by default",
+  configured: "Configured",
+  notConfigured: "Not configured",
+  apiKeyPlaceholder: "Enter {provider} API key",
+  clear: "Clear",
+  aiEmpty: "Select text and click Translate or Ask to show its context here.",
+  sourcePage: "Source: page {page}",
+  questionPlaceholder: "Enter your question",
+  mode: "Mode",
+  automatic: "Auto",
+  cloud: "Cloud",
+  local: "Local",
+  model: "Model",
+  processing: "Processing...",
+  translationResult: "Translation",
+  answer: "Answer",
+  autoModelHint: "Auto mode prioritizes {provider}; if unavailable, local translation is used.",
+  askModelHint: "Questions use {provider}.",
+  freeModelHint: "Mutsumi's free quota uses Qwen. Add a {provider} API key in Settings to use your own model.",
+  thumbnailEmpty: "Open a PDF to show page thumbnails.",
+  searchText: "Search text",
+  indexing: "Building search index...",
+  searchResults: "{count} results",
+  searchPrompt: "Enter keywords to search",
+  addNoteSheet: "Add note sheet",
+  add: "Add",
+  selectPdfError: "Please choose a PDF file.",
+  loadPdfError: "Could not load this PDF. Please try another file.",
+  enterQuestionError: "Please enter a question.",
+  localModelNotice: "The local model may take longer to load the first time.",
+  cloudQuestionRequired: "Questions require an available cloud model.",
+  localTranslationUnavailable: "Local translation is not available in this environment.",
+  cloudUnavailable: "No cloud model channel is available in this environment.",
+  genericFailure: "Processing failed.",
+  freeQuotaExhausted: "Your Mutsumi free quota has been used up for this month. Add your own API key or wait for the quota to reset.",
+  freeServiceUnavailable: "The Mutsumi free model is currently unavailable. You can add your own API key in Settings.",
+  noteSheetTitle: "Page {page} note sheet {index}"
+};
+
+const chineseTranslations: Record<string, string> = {
+  localWorkspace: "本地 PDF 阅读工作台", settings: "设置", openPdf: "打开 PDF", exportPdf: "导出 PDF",
+  previousPage: "上一页", pageNumber: "页码", nextPage: "下一页", zoomOut: "缩小", zoomIn: "放大", rotate: "旋转",
+  viewMode: "显示方式", pages: "页数", singlePage: "单页", doublePage: "双页", navigation: "方式", paged: "翻页", scroll: "滚动",
+  annotationToolbar: "标注工具栏", annotationColor: "标注颜色 {color}", highlight: "高亮", underline: "下划线", select: "选择",
+  toggleToolsPanel: "切换功能栏", thumbnails: "缩略图", searchDocument: "文内搜索", translateAndAsk: "翻译与提问",
+  toggleNotesPanel: "切换注释栏", page: "第 {page} 页", pageNotes: "第 {page} 页注释", itemCount: "{count} 条",
+  noteHint: "标注后点击右下角小图标，在这里新建注释。", deleteNote: "删除注释",
+  notePlaceholder: "像写在纸页旁边一样记录你的理解、疑问或推导", openPdfHeading: "打开一篇 PDF 开始阅读",
+  openPdfDescription: "支持拖拽到窗口，也可以从本地选择文件。文件只在本地处理。", choosePdf: "选择 PDF", loading: "正在加载...",
+  linkedNote: "对应右侧第 {index} 条注释", annotationWithoutNote: "未添加注释的标注", addNote: "添加注释",
+  addOrOpenNote: "添加或打开注释", note: "注释", deleteAnnotation: "删除标注", delete: "删除", changeColor: "更改颜色",
+  openNoteSheet: "打开笔记纸", currentPageSheets: "当前页笔记纸", collapseNoteSheet: "收起笔记纸",
+  emptyNoteSheet: "还没有笔记纸。点击添加，记录推导、代码或公式。", resizeNoteSheet: "拖拽调整笔记纸高度",
+  deleteNoteSheet: "删除笔记纸", copy: "复制", translate: "翻译", ask: "提问", localPreferences: "本机偏好与模型配置",
+  closeSettings: "关闭设置", theme: "主题", defaultThemeOnly: "当前仅支持默认主题", defaultTheme: "默认", language: "语言",
+  chooseLanguage: "选择界面语言", interfaceLanguage: "界面语言", api: "API", apiDescription: "用于云端翻译和提问",
+  freeQuota: "Mutsumi 免费额度", freeQuotaRemaining: "本月剩余 {remaining} / {limit} 次", freeQuotaUnavailable: "免费额度暂时不可用",
+  defaultFreeModel: "默认使用 Qwen",
+  configured: "已设置", notConfigured: "未设置", apiKeyPlaceholder: "输入 {provider} API key", clear: "清除",
+  aiEmpty: "选中文本后点击翻译或提问，这里会显示上下文。", sourcePage: "来源：第 {page} 页",
+  questionPlaceholder: "输入你想追问的问题", mode: "模式", automatic: "自动", cloud: "云端", local: "本地", model: "模型",
+  processing: "处理中...", translationResult: "翻译结果", answer: "回答",
+  autoModelHint: "自动模式会优先使用 {provider}；模型不可用时尝试本地翻译。", askModelHint: "提问会使用 {provider}。",
+  freeModelHint: "免费额度默认使用 Qwen；在设置中填写 {provider} API key 后可使用自己的模型。",
+  thumbnailEmpty: "打开 PDF 后显示页面缩略图。", searchText: "搜索文本", indexing: "正在建立搜索索引...",
+  searchResults: "{count} 个结果", searchPrompt: "输入关键词开始搜索", addNoteSheet: "添加笔记纸", add: "添加",
+  selectPdfError: "请选择 PDF 文件。", loadPdfError: "PDF 加载失败，请换一个文件试试。", enterQuestionError: "请先输入问题。",
+  localModelNotice: "首次加载本地模型会稍慢。", cloudQuestionRequired: "提问需要选择可用的云端模型。",
+  localTranslationUnavailable: "当前环境没有可用的本地翻译能力。", cloudUnavailable: "当前环境没有可用的云端模型通道。",
+  genericFailure: "处理失败。", freeQuotaExhausted: "本月免费额度已用完。你可以填写自己的 API key，或等待额度重置。",
+  freeServiceUnavailable: "免费模型暂时不可用。你可以在设置中填写自己的 API key。", noteSheetTitle: "第 {page} 页笔记纸 {index}"
+};
+
+function translate(language: AppLanguage, key: string, params: TranslationParams = {}) {
+  const translations = language === "en" ? englishTranslations : chineseTranslations;
+  const template = translations[key] ?? key;
+  return Object.entries(params).reduce(
+    (value, [name, replacement]) => value.split(`{${name}}`).join(String(replacement)),
+    template
+  );
+}
+
+const AppLanguageContext = createContext<AppLanguage>("zh");
+
+function useUiText() {
+  const language = useContext(AppLanguageContext);
+  return useCallback((key: string, params?: TranslationParams) => translate(language, key, params), [language]);
+}
 
 type TextLine = {
   text: string;
@@ -259,6 +427,53 @@ function createAssistantDraft(mode: AssistantDraft["mode"], text: string, page: 
 function getUserFacingErrorMessage(errorValue: unknown) {
   const rawMessage = errorValue instanceof Error ? errorValue.message : String(errorValue || "处理失败。");
   return rawMessage.replace(/^Error invoking remote method '[^']+': Error:\s*/u, "").trim() || "处理失败。";
+}
+
+function localizeErrorMessage(language: AppLanguage, message: string) {
+  const missingKeyCode = message.match(/^ASSISTANT_API_KEY_MISSING:(.+)$/u);
+  if (missingKeyCode) {
+    return language === "en"
+      ? `${missingKeyCode[1]} is unavailable. Add its API key in Settings.`
+      : `${missingKeyCode[1]} 模型不可用：请先在设置中填写 API key。`;
+  }
+  if (message === "ASSISTANT_UNKNOWN_PROVIDER") {
+    return language === "en" ? "Unknown cloud model." : "未知云端模型。";
+  }
+  if (message === "ASSISTANT_EMPTY_RESPONSE") {
+    return language === "en" ? "The cloud model returned an empty response." : "云端模型返回了空内容。";
+  }
+  if (message === "FREE_QUOTA_EXHAUSTED") return translate(language, "freeQuotaExhausted");
+  if (["FREE_SERVICE_NOT_CONFIGURED", "FREE_SERVICE_MODEL_UNAVAILABLE", "FREE_SERVICE_FAILED"].includes(message)) {
+    return translate(language, "freeServiceUnavailable");
+  }
+  const requestFailure = message.match(/^ASSISTANT_REQUEST_FAILED(?::(\d+))?$/u);
+  if (requestFailure) {
+    const status = requestFailure[1] ? ` (${requestFailure[1]})` : "";
+    return language === "en" ? `Cloud request failed${status}.` : `云端请求失败${status}。`;
+  }
+  if (language === "zh") return message;
+  const knownMessages: Record<string, string> = {
+    "处理失败。": englishTranslations.genericFailure,
+    "当前环境没有可用的本地翻译能力。": englishTranslations.localTranslationUnavailable,
+    "当前环境没有可用的云端模型通道。": englishTranslations.cloudUnavailable,
+    "提问需要选择可用的云端模型。": englishTranslations.cloudQuestionRequired,
+    "请先输入问题。": englishTranslations.enterQuestionError
+  };
+  if (knownMessages[message]) return knownMessages[message];
+  const missingKey = message.match(/^(.+?) 模型不可用：请先在设置中填写 API key。$/u);
+  if (missingKey) return `${missingKey[1]} is unavailable. Add its API key in Settings.`;
+  if (message.includes("本地翻译超时")) return "Local translation timed out.";
+  if (message.includes("本地翻译失败")) return "Local translation failed.";
+  if (message.includes("本地翻译进程已退出") || message.includes("本地翻译 worker 已退出")) {
+    return "The local translation process exited unexpectedly.";
+  }
+  if (message.includes("未找到内置翻译程序") || message.includes("未找到 Argos 翻译脚本")) {
+    return "The local translation runtime could not be found.";
+  }
+  if (message.includes("Argos Translate 不可用") || message.includes("本地翻译运行时未就绪")) {
+    return "The local translation runtime is not ready.";
+  }
+  return message;
 }
 
 function getBrowserTranslator() {
@@ -1151,11 +1366,11 @@ function expandAnnotationRects(rects: AnnotationRect[]): AnnotationRect[] {
     return leftCenter - rightCenter || left.rect.x - right.rect.x;
   });
   const medianHeight = median(sortedRects.map(({ rect }) => rect.height).filter((height) => height > 0));
-  const joinGap = medianHeight * 0.78;
+  const joinGap = medianHeight * 0.86;
   const expanded = new Array<AnnotationRect>(rects.length);
 
   sortedRects.forEach(({ rect, index }, sortedIndex) => {
-    const verticalExtra = rect.height * 0.56;
+    const verticalExtra = rect.height * 0.78;
     const horizontalExtra = Math.min(0.004, rect.width * 0.02);
     const x = Math.max(0, rect.x - horizontalExtra / 2);
     let y = Math.max(0, rect.y - verticalExtra / 2);
@@ -1441,6 +1656,8 @@ export function App() {
   const [isSearchIndexing, setIsSearchIndexing] = useState(false);
   const [viewPanelOpen, setViewPanelOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [appLanguage, setAppLanguage] = useState<AppLanguage>(loadAppLanguage);
+  const t = useCallback((key: string, params?: TranslationParams) => translate(appLanguage, key, params), [appLanguage]);
   const [tool, setTool] = useState<AnnotationTool>(defaultTool);
   const [annotations, setAnnotations] = useState<PaperAnnotation[]>([]);
   const [sheetNotes, setSheetNotes] = useState<PaperSheetNote[]>([]);
@@ -1449,6 +1666,7 @@ export function App() {
   const [textSelection, setTextSelection] = useState<TextSelectionState | null>(null);
   const [assistantDraft, setAssistantDraft] = useState<AssistantDraft | null>(null);
   const [assistantSettings, setAssistantSettings] = useState<AssistantSettings>(() => storage.loadAssistantSettings());
+  const [freeQuota, setFreeQuota] = useState<FreeQuota | null>(null);
   const [savedReading, setSavedReading] = useState<DocumentSaveData["reading"] | null>(null);
   const [activeAnnotationId, setActiveAnnotationId] = useState<string | null>(null);
   const [pendingAnnotationId, setPendingAnnotationId] = useState<string | null>(null);
@@ -1466,6 +1684,26 @@ export function App() {
     const snapshot = saveSnapshotRef.current;
     if (snapshot) storage.saveDocument(snapshot);
   }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem(appLanguageStorageKey, appLanguage);
+    document.documentElement.lang = appLanguage === "en" ? "en" : "zh-CN";
+  }, [appLanguage]);
+
+  useEffect(() => {
+    if (!settingsOpen || !window.pdfReadingAssistant?.quota) return;
+    let cancelled = false;
+    window.pdfReadingAssistant.quota()
+      .then((quota) => {
+        if (!cancelled) setFreeQuota(quota);
+      })
+      .catch(() => {
+        if (!cancelled) setFreeQuota(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [settingsOpen]);
 
   const currentAnnotations = useMemo(
     () => annotations.filter((annotation) => annotation.page === activePage),
@@ -1552,7 +1790,7 @@ export function App() {
     saveDocumentNow();
 
     if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
-      setError("请选择 PDF 文件。");
+      setError(t("selectPdfError"));
       return;
     }
 
@@ -1631,7 +1869,7 @@ export function App() {
         setActivePage(1);
       })
       .catch(() => {
-        if (!isCancelled) setError("PDF 加载失败，请换一个文件试试。");
+        if (!isCancelled) setError(t("loadPdfError"));
       })
       .finally(() => {
         if (!isCancelled) setIsLoading(false);
@@ -1954,7 +2192,7 @@ export function App() {
   const runAssistant = useCallback(async () => {
     if (!assistantDraft) return;
     if (assistantDraft.mode === "ask" && !assistantDraft.question.trim()) {
-      setAssistantDraft({ ...assistantDraft, status: "error", error: "请先输入问题。", result: "", provider: null });
+      setAssistantDraft({ ...assistantDraft, status: "error", error: t("enterQuestionError"), result: "", provider: null });
       return;
     }
 
@@ -1969,7 +2207,7 @@ export function App() {
       error: "",
       result: "",
       provider,
-      notice: shouldShowLocalTranslationNotice ? "首次加载本地模型会稍慢。" : ""
+      notice: shouldShowLocalTranslationNotice ? t("localModelNotice") : ""
     });
 
     try {
@@ -1982,20 +2220,21 @@ export function App() {
                 assistantSettings.sourceLanguage,
                 assistantSettings.targetLanguage
               )
-            : await Promise.reject(new Error("提问需要选择可用的云端模型。"));
+            : await Promise.reject(new Error(t("cloudQuestionRequired")));
 
       setAssistantDraft((current) =>
         current ? { ...current, status: "done", result, error: "", provider, notice: "" } : current
       );
+      window.pdfReadingAssistant?.quota?.().then(setFreeQuota).catch(() => undefined);
     } catch (errorValue) {
-      const message = getUserFacingErrorMessage(errorValue);
+      const message = localizeErrorMessage(appLanguage, getUserFacingErrorMessage(errorValue));
       if (assistantSettings.providerMode === "auto" && provider === "cloud" && assistantDraft.mode === "translate") {
         try {
           const shouldShowFallbackNotice = !hasShownLocalTranslationNoticeRef.current;
           if (shouldShowFallbackNotice) hasShownLocalTranslationNoticeRef.current = true;
           if (shouldShowFallbackNotice) {
             setAssistantDraft((current) =>
-              current ? { ...current, provider: "local", notice: "首次加载本地模型会稍慢。" } : current
+              current ? { ...current, provider: "local", notice: t("localModelNotice") } : current
             );
           }
           const result = await runLocalTranslation(
@@ -2016,7 +2255,7 @@ export function App() {
         current ? { ...current, status: "error", result: "", error: message, provider, notice: "" } : current
       );
     }
-  }, [assistantDraft, assistantSettings]);
+  }, [appLanguage, assistantDraft, assistantSettings, t]);
 
   const selectAnnotation = (id: string) => {
     setActiveAnnotationId(id);
@@ -2039,7 +2278,7 @@ export function App() {
       id: crypto.randomUUID(),
       paperKey,
       page,
-      title: `第 ${page} 页笔记纸 ${samePageCount + 1}`,
+      title: t("noteSheetTitle", { page, index: samePageCount + 1 }),
       content: "",
       height: 280,
       createdAt: now,
@@ -2082,7 +2321,7 @@ export function App() {
 
     const data = await file.arrayBuffer();
     if (window.pdfReadingFile) {
-      await window.pdfReadingFile.savePdf({ defaultName: file.name, data });
+      await window.pdfReadingFile.savePdf({ defaultName: file.name, data, title: t("exportPdf") });
       return;
     }
 
@@ -2096,6 +2335,7 @@ export function App() {
   const canvasPixelRatio = window.pdfReadingStorage ? Math.min(3, (window.devicePixelRatio || 1) / 0.68) : window.devicePixelRatio || 1;
 
   return (
+    <AppLanguageContext.Provider value={appLanguage}>
     <main
       className="app-shell"
       style={
@@ -2117,18 +2357,18 @@ export function App() {
           <img className="brand-icon" src={appIconUrl} alt="" />
           <div>
             <strong>Mutsumi</strong>
-            <span>{paper ? paper.name : "本地 PDF 阅读工作台"}</span>
+            <span>{paper ? paper.name : t("localWorkspace")}</span>
           </div>
-          <button className="brand-open-button" title="设置" onClick={() => setSettingsOpen(true)}>
+          <button className="brand-open-button" title={t("settings")} onClick={() => setSettingsOpen(true)}>
             <SlidersHorizontal size={17} />
           </button>
-          <button className="brand-open-button" title="Open PDF" onClick={() => fileInputRef.current?.click()}>
+          <button className="brand-open-button" title={t("openPdf")} onClick={() => fileInputRef.current?.click()}>
             <FolderOpen size={17} />
           </button>
         </div>
 
         <div className="toolbar">
-          <button title="导出 PDF" disabled={!paper} onClick={exportPdf}>
+          <button title={t("exportPdf")} disabled={!paper} onClick={exportPdf}>
             <Download size={18} />
           </button>
           <input
@@ -2142,12 +2382,12 @@ export function App() {
               event.currentTarget.value = "";
             }}
           />
-          <button title="上一页" disabled={!pdf || reading.currentPage <= 1} onClick={() => goToPage(reading.currentPage - pageStep)}>
+          <button title={t("previousPage")} disabled={!pdf || reading.currentPage <= 1} onClick={() => goToPage(reading.currentPage - pageStep)}>
             <ChevronLeft size={18} />
           </button>
           <input
             className="page-input"
-            aria-label="页码"
+            aria-label={t("pageNumber")}
             disabled={!pdf}
             value={pageDraft}
             onChange={(event) => setPageDraft(event.target.value.replace(/[^\d]/g, ""))}
@@ -2158,22 +2398,22 @@ export function App() {
             }}
           />
           <span className="page-total">/ {reading.pageCount || "-"}</span>
-          <button title="下一页" disabled={!pdf || reading.currentPage >= reading.pageCount} onClick={() => goToPage(reading.currentPage + pageStep)}>
+          <button title={t("nextPage")} disabled={!pdf || reading.currentPage >= reading.pageCount} onClick={() => goToPage(reading.currentPage + pageStep)}>
             <ChevronRight size={18} />
           </button>
-          <button title="缩小" disabled={!pdf} onClick={() => changeScale(-0.1)}>
+          <button title={t("zoomOut")} disabled={!pdf} onClick={() => changeScale(-0.1)}>
             <ZoomOut size={18} />
           </button>
-          <button title="放大" disabled={!pdf} onClick={() => changeScale(0.1)}>
+          <button title={t("zoomIn")} disabled={!pdf} onClick={() => changeScale(0.1)}>
             <ZoomIn size={18} />
           </button>
-          <button title="旋转" disabled={!pdf} onClick={() => setReading((state) => ({ ...state, rotation: (state.rotation + 90) % 360 }))}>
+          <button title={t("rotate")} disabled={!pdf} onClick={() => setReading((state) => ({ ...state, rotation: (state.rotation + 90) % 360 }))}>
             <RotateCw size={18} />
           </button>
           <div className="view-menu" ref={viewMenuRef}>
             <button
               className={viewPanelOpen ? "active" : ""}
-              title="显示方式"
+              title={t("viewMode")}
               disabled={!pdf}
               onClick={() => setViewPanelOpen((open) => !open)}
             >
@@ -2182,36 +2422,36 @@ export function App() {
             {viewPanelOpen && (
               <div className="view-popover">
                 <div className="view-row">
-                  <span>页数</span>
+                  <span>{t("pages")}</span>
                   <div className="segmented-control">
                     <button
                       className={reading.spreadMode === "single" ? "active" : ""}
                       onClick={() => setReading((state) => ({ ...state, spreadMode: "single" }))}
                     >
-                      单页
+                      {t("singlePage")}
                     </button>
                     <button
                       className={reading.spreadMode === "double" ? "active" : ""}
                       onClick={() => setReading((state) => ({ ...state, spreadMode: "double" }))}
                     >
-                      双页
+                      {t("doublePage")}
                     </button>
                   </div>
                 </div>
                 <div className="view-row">
-                  <span>方式</span>
+                  <span>{t("navigation")}</span>
                   <div className="segmented-control">
                     <button
                       className={reading.flowMode === "paged" ? "active" : ""}
                       onClick={() => setReading((state) => ({ ...state, flowMode: "paged" }))}
                     >
-                      翻页
+                      {t("paged")}
                     </button>
                     <button
                       className={reading.flowMode === "scroll" ? "active" : ""}
                       onClick={() => setReading((state) => ({ ...state, flowMode: "scroll" }))}
                     >
-                      滚动
+                      {t("scroll")}
                     </button>
                   </div>
                 </div>
@@ -2220,21 +2460,21 @@ export function App() {
           </div>
         </div>
 
-        <div className="annotation-toolbar" aria-label="标注工具栏">
+        <div className="annotation-toolbar" aria-label={t("annotationToolbar")}>
           {toolColors.map((color) => (
             <button
               className={`swatch ${tool.color === color ? "active" : ""}`}
               key={color}
-              title={`标注颜色 ${color}`}
+              title={t("annotationColor", { color })}
               style={{ "--swatch": color } as CSSProperties}
               onClick={() => setTool((current) => ({ ...current, color }))}
             />
           ))}
-          <ToolButton icon={<Highlighter size={17} />} label="高亮" styleName="highlight" tool={tool} onSelect={(style) => setTool((current) => ({ ...current, style, mode: "annotate" }))} />
-          <ToolButton icon={<Underline size={17} />} label="下划线" styleName="underline" tool={tool} onSelect={(style) => setTool((current) => ({ ...current, style, mode: "annotate" }))} />
+          <ToolButton icon={<Highlighter size={17} />} label={t("highlight")} styleName="highlight" tool={tool} onSelect={(style) => setTool((current) => ({ ...current, style, mode: "annotate" }))} />
+          <ToolButton icon={<Underline size={17} />} label={t("underline")} styleName="underline" tool={tool} onSelect={(style) => setTool((current) => ({ ...current, style, mode: "annotate" }))} />
           <button
             className={tool.mode === "select" ? "active" : ""}
-            title="选择"
+            title={t("select")}
             onClick={() => setTool((current) => ({ ...current, mode: "select" }))}
           >
             <MousePointer2 size={17} />
@@ -2244,7 +2484,7 @@ export function App() {
 
       <section className="workspace">
         <aside className={`left-panel ${leftOpen ? "open" : "closed"}`}>
-          <button className="panel-toggle" title="切换功能栏" onClick={() => setLeftOpen((value) => !value)}>
+          <button className="panel-toggle" title={t("toggleToolsPanel")} onClick={() => setLeftOpen((value) => !value)}>
             <PanelLeftClose size={18} />
           </button>
           {leftOpen && (
@@ -2252,21 +2492,21 @@ export function App() {
               <div className="left-panel-tabs">
                 <button
                   className={leftPanelView === "thumbnails" ? "active" : ""}
-                  title="缩略图"
+                  title={t("thumbnails")}
                   onClick={() => setLeftPanelView("thumbnails")}
                 >
                   <FileText size={16} />
                 </button>
                 <button
                   className={leftPanelView === "search" ? "active" : ""}
-                  title="文内搜索"
+                  title={t("searchDocument")}
                   onClick={() => setLeftPanelView("search")}
                 >
                   <Search size={16} />
                 </button>
                 <button
                   className={leftPanelView === "ai" ? "active" : ""}
-                  title="翻译与提问"
+                  title={t("translateAndAsk")}
                   onClick={() => setLeftPanelView("ai")}
                 >
                   <Bot size={16} />
@@ -2411,7 +2651,7 @@ export function App() {
         </section>
 
         <aside className={`right-panel ${rightOpen ? "open" : "closed"}`}>
-          <button className="panel-toggle" title="切换注释栏" onClick={() => setRightOpen((value) => !value)}>
+          <button className="panel-toggle" title={t("toggleNotesPanel")} onClick={() => setRightOpen((value) => !value)}>
             <PanelRightClose size={18} />
           </button>
           {rightOpen && (
@@ -2425,20 +2665,20 @@ export function App() {
                         key={page}
                         onClick={() => setActivePage(page)}
                       >
-                        第 {page} 页 <span>{count}</span>
+                        {t("page", { page })} <span>{count}</span>
                       </button>
                     ))}
                   </div>
                 ) : (
                   <>
-                    <h2>第 {activePage} 页注释</h2>
-                    <span>{currentNotes.length} 条</span>
+                    <h2>{t("pageNotes", { page: activePage })}</h2>
+                    <span>{t("itemCount", { count: currentNotes.length })}</span>
                   </>
                 )}
               </div>
               <div className="note-list">
                 {currentNotes.length === 0 ? (
-                  <p className="muted">标注后点击右下角小图标，在这里新建注释。</p>
+                  <p className="muted">{t("noteHint")}</p>
                 ) : (
                   currentNotes.map((annotation, index) => (
                     <article
@@ -2449,21 +2689,21 @@ export function App() {
                     >
                       <div className="note-card-header">
                         <span className="note-index" style={{ background: annotation.color }}>{index + 1}</span>
-                        <strong>{styleLabel(annotation.style)}</strong>
+                        <strong>{styleLabel(annotation.style, t)}</strong>
                         <button
                           onClick={(event) => {
                             event.stopPropagation();
                             removeAnnotationNote(annotation.id);
                           }}
                         >
-                          删除注释
+                          {t("deleteNote")}
                         </button>
                       </div>
                       <AutoResizeTextarea
                         ref={(element) => {
                           noteRefs.current[annotation.id] = element;
                         }}
-                        placeholder="像写在纸页旁边一样记录你的理解、疑问或推导"
+                        placeholder={t("notePlaceholder")}
                         value={annotation.note}
                         onFocus={() => setActiveAnnotationId(null)}
                         onChange={(event) => updateAnnotationNote(annotation.id, event.target.value)}
@@ -2478,12 +2718,16 @@ export function App() {
       </section>
       {settingsOpen && (
         <SettingsDialog
+          freeQuota={freeQuota}
+          language={appLanguage}
           settings={assistantSettings}
           onClose={() => setSettingsOpen(false)}
+          onLanguageChange={setAppLanguage}
           onSettingsChange={setAssistantSettings}
         />
       )}
     </main>
+    </AppLanguageContext.Provider>
   );
 }
 
@@ -2539,9 +2783,9 @@ function ToolButton({
   );
 }
 
-function styleLabel(style: AnnotationStyle) {
-  if (style === "underline") return "下划线";
-  return "高亮";
+function styleLabel(style: AnnotationStyle, t: (key: string) => string) {
+  if (style === "underline") return t("underline");
+  return t("highlight");
 }
 
 function PdfStage({
@@ -2603,6 +2847,7 @@ function PdfStage({
   onClearTextSelection: () => void;
   onClearSelection: () => void;
 }) {
+  const t = useUiText();
   const stageRef = useRef<HTMLElement | null>(null);
   const scrollSyncedPageRef = useRef<number | null>(null);
   const scrollFrameRef = useRef<number | null>(null);
@@ -2713,12 +2958,12 @@ function PdfStage({
       <section className="reader-stage empty-stage">
         <div className="drop-target">
           <FileText size={42} />
-          <h1>打开一篇 PDF 开始阅读</h1>
-          <p>支持拖拽到窗口，也可以从本地选择文件。文件只在本地处理。</p>
+          <h1>{t("openPdfHeading")}</h1>
+          <p>{t("openPdfDescription")}</p>
           <button className="primary-action" onClick={onOpenFile}>
-            选择 PDF
+            {t("choosePdf")}
           </button>
-          {isLoading && <span className="muted">正在加载...</span>}
+          {isLoading && <span className="muted">{t("loading")}</span>}
           {error && <span className="error-text">{error}</span>}
         </div>
       </section>
@@ -2846,13 +3091,14 @@ function PagePlaceholder({
   pageSize: { width: number; height: number } | undefined;
   reading: ReadingState;
 }) {
+  const t = useUiText();
   const fallbackSize = getFallbackPageSize(reading);
   const width = pageSize?.width ?? fallbackSize.width;
   const height = pageSize?.height ?? fallbackSize.height;
 
   return (
     <div className="page-placeholder" data-page-number={pageNumber} style={{ width, height }}>
-      <span>第 {pageNumber} 页</span>
+      <span>{t("page", { page: pageNumber })}</span>
     </div>
   );
 }
@@ -2906,6 +3152,7 @@ function PdfPageView({
   onClearTextSelection: () => void;
   onClearSelection: () => void;
 }) {
+  const t = useUiText();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
   const [pageSize, setPageSize] = useState(initialPageSize ?? getFallbackPageSize(reading));
@@ -3422,7 +3669,7 @@ function PdfPageView({
                 event.stopPropagation();
                 onSelectAnnotation(annotation.id);
               }}
-              title={annotation.hasNote ? `对应右侧第 ${noteIndex} 条注释` : "未添加注释的标注"}
+              title={annotation.hasNote ? t("linkedNote", { index: noteIndex }) : t("annotationWithoutNote")}
             >
               {annotation.hasNote && <span style={noteBadgeStyle(pageSize)}>{noteIndex}</span>}
             </button>
@@ -3432,7 +3679,7 @@ function PdfPageView({
           <button
             className="add-note-bubble"
             style={bubbleStyle(annotations.find((annotation) => annotation.id === pendingAnnotationId), pageSize)}
-            title="添加注释"
+            title={t("addNote")}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation();
@@ -3450,21 +3697,21 @@ function PdfPageView({
             onClick={(event) => event.stopPropagation()}
           >
             <div className="annotation-action-row">
-              <button title="添加或打开注释" onClick={() => onCreateNote(activeAnnotationId)}>
+              <button title={t("addOrOpenNote")} onClick={() => onCreateNote(activeAnnotationId)}>
                 <MessageSquarePlus size={15} />
-                注释
+                {t("note")}
               </button>
-              <button className="danger" title="删除标注" onClick={() => onDeleteAnnotation(activeAnnotationId)}>
+              <button className="danger" title={t("deleteAnnotation")} onClick={() => onDeleteAnnotation(activeAnnotationId)}>
                 <Trash2 size={15} />
-                删除
+                {t("delete")}
               </button>
             </div>
-            <button className="annotation-color-toggle" title="更改颜色" onClick={() => setColorPanelOpen((value) => !value)}>
+            <button className="annotation-color-toggle" title={t("changeColor")} onClick={() => setColorPanelOpen((value) => !value)}>
               <Palette size={15} />
-              更改颜色
+              {t("changeColor")}
             </button>
             {colorPanelOpen && (
-              <div className="annotation-color-row" aria-label="更改标注颜色">
+              <div className="annotation-color-row" aria-label={t("changeColor")}>
                 {toolColors.map((color) => {
                   const currentColor = annotations.find((annotation) => annotation.id === activeAnnotationId)?.color;
                   return (
@@ -3472,7 +3719,7 @@ function PdfPageView({
                       className={`annotation-color-swatch ${currentColor === color ? "active" : ""}`}
                       key={color}
                       style={{ "--swatch-color": color } as CSSProperties}
-                      title="更改颜色"
+                      title={t("changeColor")}
                       onClick={() => {
                         onChangeAnnotationColor(activeAnnotationId, color);
                         setColorPanelOpen(false);
@@ -3546,6 +3793,7 @@ function SheetNoteTray({
   onRemove: (id: string) => void;
   onUpdate: (id: string, patch: Partial<Pick<PaperSheetNote, "title" | "content" | "height">>) => void;
 }) {
+  const t = useUiText();
   const resizeRef = useRef<{ startY: number; startHeight: number } | null>(null);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
 
@@ -3568,7 +3816,7 @@ function SheetNoteTray({
 
   if (!isOpen) {
     return (
-      <button className="sheet-float-button" title="打开笔记纸" disabled={!isAvailable} onClick={onOpen}>
+      <button className="sheet-float-button" title={t("openNoteSheet")} disabled={!isAvailable} onClick={onOpen}>
         <NotebookPen size={19} />
         <span>{pageSheets.length}</span>
       </button>
@@ -3579,17 +3827,17 @@ function SheetNoteTray({
     return (
       <aside className="sheet-tray empty-sheet-tray" style={{ height: 240 }}>
         <div className="sheet-header">
-          <div className="sheet-empty-title">当前页笔记纸</div>
+          <div className="sheet-empty-title">{t("currentPageSheets")}</div>
           <div className="sheet-actions">
             <AddSheetButton addMenuOpen={addMenuOpen} onAdd={handleAdd} onChoosePage={chooseAddPage} visiblePages={visiblePages} />
-            <button title="收起笔记纸" onClick={onClose}>
+            <button title={t("collapseNoteSheet")} onClick={onClose}>
               <X size={16} />
             </button>
           </div>
         </div>
         <div className="sheet-empty-state">
           <NotebookPen size={24} />
-          <p>还没有笔记纸。点击添加，记录推导、代码或公式。</p>
+          <p>{t("emptyNoteSheet")}</p>
         </div>
       </aside>
     );
@@ -3599,7 +3847,7 @@ function SheetNoteTray({
     <aside className="sheet-tray" style={{ height: activeSheet.height }}>
       <button
         className="sheet-resizer"
-        title="拖拽调整笔记纸高度"
+        title={t("resizeNoteSheet")}
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId);
           resizeRef.current = { startY: event.clientY, startHeight: activeSheet.height };
@@ -3624,17 +3872,17 @@ function SheetNoteTray({
               key={sheet.id}
               onClick={() => onSelectSheet(sheet.id)}
             >
-              <span>{sheetPageLabel(sheet)}</span>
+              <span>{t("page", { page: sheet.page })}</span>
               {sheet.title}
             </button>
           ))}
         </div>
         <div className="sheet-actions">
           <AddSheetButton addMenuOpen={addMenuOpen} onAdd={handleAdd} onChoosePage={chooseAddPage} visiblePages={visiblePages} />
-          <button title="删除笔记纸" onClick={() => onRemove(activeSheet.id)}>
-            删除
+          <button title={t("deleteNoteSheet")} onClick={() => onRemove(activeSheet.id)}>
+            {t("delete")}
           </button>
-          <button title="收起笔记纸" onClick={onClose}>
+          <button title={t("collapseNoteSheet")} onClick={onClose}>
             <X size={16} />
           </button>
         </div>
@@ -3672,24 +3920,25 @@ function TextSelectionToolbar({
   onAsk: () => void;
   onHighlight: () => void;
 }) {
+  const t = useUiText();
   return (
     <div className="selection-toolbar" style={{ left: selection.position.left, top: selection.position.top }}>
       <div className="selection-actions">
-        <button title="复制" onClick={onCopy}>
+        <button title={t("copy")} onClick={onCopy}>
           <Clipboard size={14} />
-          复制
+          {t("copy")}
         </button>
-        <button title="翻译" onClick={onTranslate}>
+        <button title={t("translate")} onClick={onTranslate}>
           <Languages size={14} />
-          翻译
+          {t("translate")}
         </button>
-        <button title="提问" onClick={onAsk}>
+        <button title={t("ask")} onClick={onAsk}>
           <Bot size={14} />
-          提问
+          {t("ask")}
         </button>
-        <button title="高亮" onClick={onHighlight}>
+        <button title={t("highlight")} onClick={onHighlight}>
           <Highlighter size={14} />
-          高亮
+          {t("highlight")}
         </button>
       </div>
     </div>
@@ -3697,16 +3946,22 @@ function TextSelectionToolbar({
 }
 
 function SettingsDialog({
+  freeQuota,
+  language,
   settings,
   onClose,
+  onLanguageChange,
   onSettingsChange
 }: {
+  freeQuota: FreeQuota | null;
+  language: AppLanguage;
   settings: AssistantSettings;
   onClose: () => void;
+  onLanguageChange: (language: AppLanguage) => void;
   onSettingsChange: (settings: AssistantSettings) => void;
 }) {
   const theme: AppTheme = "default";
-  const language: AppLanguage = "zh";
+  const t = useUiText();
 
   const updateApiKey = (provider: CloudProvider, value: string) => {
     onSettingsChange({
@@ -3720,47 +3975,59 @@ function SettingsDialog({
 
   return (
     <div className="settings-backdrop" onMouseDown={onClose}>
-      <section className="settings-dialog" role="dialog" aria-modal="true" aria-label="设置" onMouseDown={(event) => event.stopPropagation()}>
+      <section className="settings-dialog" role="dialog" aria-modal="true" aria-label={t("settings")} onMouseDown={(event) => event.stopPropagation()}>
         <header className="settings-dialog-header">
           <div>
-            <h2>设置</h2>
-            <p>本机偏好与模型配置</p>
+            <h2>{t("settings")}</h2>
+            <p>{t("localPreferences")}</p>
           </div>
-          <button title="关闭设置" onClick={onClose}>
+          <button title={t("closeSettings")} onClick={onClose}>
             <X size={17} />
           </button>
         </header>
 
         <div className="settings-section">
           <div className="settings-section-title">
-            <h3>主题</h3>
-            <span>当前仅支持默认主题</span>
+            <h3>{t("theme")}</h3>
+            <span>{t("defaultThemeOnly")}</span>
           </div>
           <label className="settings-field">
-            <span>主题</span>
+            <span>{t("theme")}</span>
             <select value={theme} disabled>
-              <option value="default">默认</option>
+              <option value="default">{t("defaultTheme")}</option>
             </select>
           </label>
         </div>
 
         <div className="settings-section">
           <div className="settings-section-title">
-            <h3>语言</h3>
-            <span>当前仅支持中文界面</span>
+            <h3>{t("language")}</h3>
+            <span>{t("chooseLanguage")}</span>
           </div>
           <label className="settings-field">
-            <span>界面语言</span>
-            <select value={language} disabled>
+            <span>{t("interfaceLanguage")}</span>
+            <select value={language} onChange={(event) => onLanguageChange(event.target.value as AppLanguage)}>
               <option value="zh">中文</option>
+              <option value="en">English</option>
             </select>
           </label>
         </div>
 
         <div className="settings-section">
           <div className="settings-section-title">
-            <h3>API</h3>
-            <span>用于云端翻译和提问</span>
+            <h3>{t("api")}</h3>
+            <span>{t("apiDescription")}</span>
+          </div>
+          <div className="api-key-row">
+            <div className="api-key-heading">
+              <strong>{t("freeQuota")}</strong>
+              <span className={freeQuota ? "set" : ""}>
+                {freeQuota
+                  ? t("freeQuotaRemaining", { remaining: freeQuota.remaining, limit: freeQuota.limit })
+                  : t("freeQuotaUnavailable")}
+              </span>
+            </div>
+            <span className="api-key-description">{t("defaultFreeModel")}</span>
           </div>
           <div className="api-key-list">
             {Object.entries(cloudProviderPresets).map(([provider, preset]) => {
@@ -3771,17 +4038,17 @@ function SettingsDialog({
                 <div className="api-key-row" key={provider}>
                   <div className="api-key-heading">
                     <strong>{preset.label}</strong>
-                    <span className={isSet ? "set" : ""}>{isSet ? "已设置" : "未设置"}</span>
+                    <span className={isSet ? "set" : ""}>{isSet ? t("configured") : t("notConfigured")}</span>
                   </div>
                   <div className="api-key-control">
                     <input
                       type="password"
                       value={value}
-                      placeholder={`输入 ${preset.label} API key`}
+                      placeholder={t("apiKeyPlaceholder", { provider: preset.label })}
                       onChange={(event) => updateApiKey(typedProvider, event.target.value)}
                     />
                     <button disabled={!isSet} onClick={() => updateApiKey(typedProvider, "")}>
-                      清除
+                      {t("clear")}
                     </button>
                   </div>
                 </div>
@@ -3807,11 +4074,12 @@ function AiPanel({
   onRun: () => void;
   onSettingsChange: (settings: AssistantSettings) => void;
 }) {
+  const t = useUiText();
   if (!assistantDraft) {
     return (
       <div className="ai-panel empty">
         <Bot size={24} />
-        <p>选中文本后点击翻译或提问，这里会显示上下文。</p>
+        <p>{t("aiEmpty")}</p>
       </div>
     );
   }
@@ -3822,25 +4090,26 @@ function AiPanel({
   const isAskMode = assistantDraft.mode === "ask";
   const showCloudSettings = isAskMode || settings.providerMode !== "local";
   const selectedProvider = cloudProviderPresets[settings.cloudProvider];
+  const hasPersonalKey = Boolean(settings.apiKeys[settings.cloudProvider]?.trim());
 
   return (
     <div className="ai-panel">
       <div className="ai-source">
-        <span>来源：第 {assistantDraft.page} 页</span>
+        <span>{t("sourcePage", { page: assistantDraft.page })}</span>
         <blockquote>{assistantDraft.text}</blockquote>
       </div>
       <div className="ai-mode-switch">
         <button className={assistantDraft.mode === "translate" ? "active" : ""} onClick={() => setMode("translate")}>
-          翻译
+          {t("translate")}
         </button>
         <button className={assistantDraft.mode === "ask" ? "active" : ""} onClick={() => setMode("ask")}>
-          提问
+          {t("ask")}
         </button>
       </div>
       {assistantDraft.mode === "ask" && (
         <textarea
           className="ai-question-input"
-          placeholder="输入你想追问的问题"
+          placeholder={t("questionPlaceholder")}
           value={assistantDraft.question}
           onChange={(event) => onChange({ ...assistantDraft, question: event.target.value })}
         />
@@ -3848,20 +4117,20 @@ function AiPanel({
       <section className="ai-settings">
         {!isAskMode && (
           <label>
-            <span>模式</span>
+            <span>{t("mode")}</span>
             <select
               value={settings.providerMode}
               onChange={(event) => onSettingsChange({ ...settings, providerMode: event.target.value as AssistantSettings["providerMode"] })}
             >
-              <option value="auto">自动</option>
-              <option value="cloud">云端</option>
-              <option value="local">本地</option>
+              <option value="auto">{t("automatic")}</option>
+              <option value="cloud">{t("cloud")}</option>
+              <option value="local">{t("local")}</option>
             </select>
           </label>
         )}
         {showCloudSettings && (
           <label>
-            <span>模型</span>
+            <span>{t("model")}</span>
             <select
               value={settings.cloudProvider}
               onChange={(event) => onSettingsChange({ ...settings, cloudProvider: event.target.value as CloudProvider })}
@@ -3876,12 +4145,12 @@ function AiPanel({
         )}
       </section>
       <button className="ai-run-button" disabled={runDisabled} onClick={onRun}>
-        {assistantDraft.status === "loading" ? "处理中..." : assistantDraft.mode === "translate" ? "翻译" : "提问"}
+        {assistantDraft.status === "loading" ? t("processing") : assistantDraft.mode === "translate" ? t("translate") : t("ask")}
       </button>
       <div className={"ai-result-placeholder " + assistantDraft.status}>
         <strong>
-          {assistantDraft.mode === "translate" ? "翻译结果" : "回答"}
-          {assistantDraft.provider ? " / " + (assistantDraft.provider === "cloud" ? "云端" : "本地") : ""}
+          {assistantDraft.mode === "translate" ? t("translationResult") : t("answer")}
+          {assistantDraft.provider ? " / " + (assistantDraft.provider === "cloud" ? t("cloud") : t("local")) : ""}
         </strong>
         {assistantDraft.notice ? <p className="ai-notice">{assistantDraft.notice}</p> : null}
         {assistantDraft.status === "error" ? (
@@ -3890,9 +4159,11 @@ function AiPanel({
           <pre>{assistantDraft.result}</pre>
         ) : (
           <p>
-            {assistantDraft.mode === "translate"
-              ? "自动模式会优先使用 " + selectedProvider.label + "；模型不可用时尝试本地翻译。"
-              : "提问会使用 " + selectedProvider.label + "。"}
+            {!hasPersonalKey
+              ? t("freeModelHint", { provider: selectedProvider.label })
+              : assistantDraft.mode === "translate"
+                ? t("autoModelHint", { provider: selectedProvider.label })
+                : t("askModelHint", { provider: selectedProvider.label })}
           </p>
         )}
       </div>
@@ -3911,8 +4182,9 @@ function ThumbnailPanel({
   pageCount: number;
   onGoToPage: (page: number) => void;
 }) {
+  const t = useUiText();
   if (!pdf || pageCount === 0) {
-    return <p className="muted">打开 PDF 后显示页面缩略图。</p>;
+    return <p className="muted">{t("thumbnailEmpty")}</p>;
   }
 
   return (
@@ -3924,7 +4196,7 @@ function ThumbnailPanel({
           onClick={() => onGoToPage(pageNumber)}
         >
           <PdfThumbnail pdf={pdf} pageNumber={pageNumber} />
-          <span>第 {pageNumber} 页</span>
+          <span>{t("page", { page: pageNumber })}</span>
         </button>
       ))}
     </div>
@@ -3983,20 +4255,21 @@ function SearchPanel({
   onGoToPage: (page: number) => void;
   onQueryChange: (query: string) => void;
 }) {
+  const t = useUiText();
   return (
     <div className="search-panel">
       <input
-        placeholder="搜索文本"
+        placeholder={t("searchText")}
         value={query}
         onChange={(event) => onQueryChange(event.target.value)}
       />
       <div className="search-status">
-        {isIndexing ? "正在建立搜索索引..." : query.trim() ? `${results.length} 个结果` : "输入关键词开始搜索"}
+        {isIndexing ? t("indexing") : query.trim() ? t("searchResults", { count: results.length }) : t("searchPrompt")}
       </div>
       <div className="search-results">
         {results.map((result, index) => (
           <button key={`${result.page}-${index}`} onClick={() => onGoToPage(result.page)}>
-            <strong>第 {result.page} 页</strong>
+            <strong>{t("page", { page: result.page })}</strong>
             <span>{result.snippet}</span>
           </button>
         ))}
@@ -4016,16 +4289,17 @@ function AddSheetButton({
   onAdd: () => void;
   onChoosePage: (page: number) => void;
 }) {
+  const t = useUiText();
   return (
     <div className="sheet-add-menu">
-      <button title="添加笔记纸" onClick={onAdd}>
-        添加
+      <button title={t("addNoteSheet")} onClick={onAdd}>
+        {t("add")}
       </button>
       {addMenuOpen && visiblePages.length > 1 && (
         <div className="sheet-add-popover">
           {visiblePages.map((page) => (
             <button key={page} onClick={() => onChoosePage(page)}>
-              第 {page} 页
+              {t("page", { page })}
             </button>
           ))}
         </div>
@@ -4164,8 +4438,8 @@ function textSelectionRectToStyle(rect: AnnotationRect, pageSize: { width: numbe
 
 function highlightDisplayColor(color: string) {
   const colorMap: Record<string, string> = {
-    "#f8d85a": "#ffe66f",
-    "#9be7c0": "#b5f1d2",
+    "#f8d85a": "#f6d454",
+    "#9be7c0": "#94e6be",
     "#8ec5ff": "#9fd1ff",
     "#ffb1c8": "#ffc2d4",
     "#c8b6ff": "#dacdff"

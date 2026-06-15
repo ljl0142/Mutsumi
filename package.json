@@ -13,6 +13,7 @@
     "electron": "electron electron/main.cjs",
     "desktop": "npm run build && electron electron/main.cjs",
     "preview": "vite preview --host 127.0.0.1",
+    "service:dev": "node server/index.cjs",
     "pack": "npm run build && set ELECTRON_BUILDER_CACHE=.builder-cache&& electron-builder --dir && node electron/applyIcon.cjs",
     "dist": "npm run build && set ELECTRON_BUILDER_CACHE=.builder-cache&& electron-builder"
   },

@@ -23,6 +23,7 @@ type DesktopAssistantBridge = {
     question?: string;
     targetLanguage: string;
   }) => Promise<string>;
+  quota: () => Promise<{ month: string; used: number; limit: number; remaining: number }>;
 };
 
 type DesktopTextBridge = {
@@ -68,7 +69,7 @@ type DesktopOcrBridge = {
 };
 
 type DesktopFileBridge = {
-  savePdf: (request: { defaultName: string; data: ArrayBuffer }) => Promise<{ canceled: boolean; filePath?: string }>;
+  savePdf: (request: { defaultName: string; data: ArrayBuffer; title?: string }) => Promise<{ canceled: boolean; filePath?: string }>;
 };
 
 type DesktopAppBridge = {

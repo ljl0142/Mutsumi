@@ -1,12 +1,15 @@
 ﻿const fs = require("node:fs");
 const path = require("node:path");
+const { randomUUID } = require("node:crypto");
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
 const { extractPageTextWithPdfium, renderPageWithPdfium, selectTextWithPdfium } = require("./pdfiumText.cjs");
 const { runCloudAssistant } = require("./cloudAssistant.cjs");
+const { getFreeQuota, runFreeAssistant } = require("./freeAssistant.cjs");
 
 const isDev = process.env.NODE_ENV === "development" || process.env.ELECTRON_START_URL;
 const devUrl = process.env.ELECTRON_START_URL || "http://127.0.0.1:5173";
 const customUserDataDir = process.env.PDF_READING_USER_DATA_DIR;
+const freeServiceUrl = process.env.MUTSUMI_SERVICE_URL || (isDev ? "http://127.0.0.1:8787" : "");
 const splashByWebContentsId = new Map();
 let localTranslatorModule = null;
 let ocrTextModule = null;
@@ -58,6 +61,18 @@ function documentPath(paperKey) {
 
 function settingsPath() {
   return path.join(storageDir(), "assistant-settings.json");
+}
+
+function deviceIdPath() {
+  return path.join(storageDir(), "device.json");
+}
+
+function getDeviceId() {
+  const saved = readJson(deviceIdPath());
+  if (typeof saved?.id === "string" && saved.id.length >= 16) return saved.id;
+  const id = randomUUID().replaceAll("-", "");
+  writeJson(deviceIdPath(), { id, createdAt: new Date().toISOString() });
+  return id;
 }
 
 function iconPath() {
@@ -283,7 +298,26 @@ ipcMain.on("storage:save-assistant-settings", (event, settings) => {
 
 ipcMain.handle("translator:translate", (_event, request) => translateLocally(request));
 
-ipcMain.handle("assistant:run", (_event, request) => runCloudAssistant(request, readJson(settingsPath())));
+ipcMain.handle("assistant:run", async (_event, request) => {
+  try {
+    const settings = readJson(settingsPath()) || {};
+    const personalKey = settings.apiKeys?.[request.provider]?.trim();
+    const value = personalKey
+      ? await runCloudAssistant(request, settings)
+      : await runFreeAssistant(freeServiceUrl, getDeviceId(), request);
+    return { ok: true, value };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+});
+
+ipcMain.handle("assistant:quota", async () => {
+  try {
+    return { ok: true, value: await getFreeQuota(freeServiceUrl, getDeviceId()) };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+});
 
 ipcMain.handle("pdfium-text:extract-page", async (_event, request) => {
   try {
@@ -328,7 +362,7 @@ ipcMain.on("app:renderer-ready", (event) => {
 
 ipcMain.handle("file:save-pdf", async (_event, request) => {
   const result = await dialog.showSaveDialog({
-    title: "导出 PDF",
+    title: request.title || "导出 PDF",
     defaultPath: request.defaultName || "document.pdf",
     filters: [{ name: "PDF", extensions: ["pdf"] }]
   });

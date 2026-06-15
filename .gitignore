@@ -21,6 +21,7 @@ pnpm-debug.log*
 Thumbs.db
 
 .vite/
+.vscode/
 .builder-cache/
 .argos-config/
 .argos-cache/
@@ -28,6 +29,7 @@ Thumbs.db
 pdf_data/
 pdf-reading-data/
 coverage/
+server/data/
 
 *.log
 *.tsbuildinfo

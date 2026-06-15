@@ -22,8 +22,15 @@ contextBridge.exposeInMainWorld("pdfReadingTranslator", {
 });
 
 contextBridge.exposeInMainWorld("pdfReadingAssistant", {
-  run(request) {
-    return ipcRenderer.invoke("assistant:run", request);
+  async run(request) {
+    const result = await ipcRenderer.invoke("assistant:run", request);
+    if (!result?.ok) throw new Error(result?.error || "ASSISTANT_REQUEST_FAILED");
+    return result.value;
+  },
+  async quota() {
+    const result = await ipcRenderer.invoke("assistant:quota");
+    if (!result?.ok) throw new Error(result?.error || "FREE_SERVICE_FAILED");
+    return result.value;
   }
 });
 
