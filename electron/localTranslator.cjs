@@ -1,7 +1,14 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { app } = require("electron");
+const electron = require("electron");
+
+const app = electron.app ?? {
+  isPackaged: false,
+  getPath() {
+    return projectRoot();
+  }
+};
 
 let argosWorker = null;
 let argosWorkerCommandKey = "";
@@ -25,9 +32,39 @@ function bundledTranslatorPath() {
   return path.join(bundledRuntimeRoot(), executable);
 }
 
+function bundledPythonCandidates() {
+  const runtimeRoot = bundledRuntimeRoot();
+  if (process.platform === "win32") {
+    return [
+      path.join(runtimeRoot, "python", "python.exe"),
+      path.join(runtimeRoot, "python", "Scripts", "python.exe")
+    ];
+  }
+  return [
+    path.join(runtimeRoot, "python", "bin", "python"),
+    path.join(runtimeRoot, "python", "python")
+  ];
+}
+
+function bundledPythonPath() {
+  return bundledPythonCandidates().find((candidate) => fs.existsSync(candidate)) ?? bundledPythonCandidates()[0];
+}
+
 function ensureDirectory(directory) {
   fs.mkdirSync(directory, { recursive: true });
   return directory;
+}
+
+function writableRuntimeDataRoot() {
+  return app.isPackaged ? ensureDirectory(path.join(app.getPath("userData"), "runtime")) : projectRoot();
+}
+
+function directoryHasEntries(directory) {
+  try {
+    return fs.readdirSync(directory).length > 0;
+  } catch {
+    return false;
+  }
 }
 
 function argosConfigHome() {
@@ -48,12 +85,21 @@ function argosConfigHome() {
 }
 
 function translatorEnv() {
+  const bundledArgosDataHome = path.join(bundledRuntimeRoot(), "argos-data");
+  const bundledArgosPackageDir = path.join(bundledArgosDataHome, "argos-translate", "packages");
+  const argosDataHome = app.isPackaged || directoryHasEntries(bundledArgosPackageDir)
+    ? bundledArgosDataHome
+    : path.join(projectRoot(), ".argos-data");
+  const argosPackageDir = path.join(argosDataHome, "argos-translate", "packages");
+
   return {
     ...process.env,
     PYTHONIOENCODING: "utf-8",
     PYTHONUTF8: "1",
+    XDG_DATA_HOME: argosDataHome,
     XDG_CONFIG_HOME: argosConfigHome(),
-    XDG_CACHE_HOME: ensureDirectory(path.join(projectRoot(), ".argos-cache"))
+    XDG_CACHE_HOME: ensureDirectory(path.join(writableRuntimeDataRoot(), ".argos-cache")),
+    ARGOS_PACKAGES_DIR: argosPackageDir
   };
 }
 
@@ -178,7 +224,30 @@ async function translateWithBundledExecutable(request) {
     throw new Error(`未找到内置翻译程序：${translatorPath}`);
   }
 
-  return runTranslatorProcess(translatorPath, [], request);
+  const commandKey = `${translatorPath}\0`;
+  if (!argosWorker || argosWorkerCommandKey !== commandKey) {
+    argosWorker = createTranslatorWorker(translatorPath, []);
+    argosWorkerCommandKey = commandKey;
+  }
+  return argosWorker.translate(request);
+}
+
+async function translateWithBundledPython(request) {
+  const pythonPath = bundledPythonPath();
+  const scriptPath = runtimeScriptPath();
+  if (!fs.existsSync(pythonPath)) {
+    throw new Error(`未找到内置 Python 运行时：${pythonPath}`);
+  }
+  if (!fs.existsSync(scriptPath)) {
+    throw new Error(`未找到 Argos 翻译脚本：${scriptPath}`);
+  }
+
+  const commandKey = `${pythonPath}\0${scriptPath}`;
+  if (!argosWorker || argosWorkerCommandKey !== commandKey) {
+    argosWorker = createTranslatorWorker(pythonPath, [scriptPath]);
+    argosWorkerCommandKey = commandKey;
+  }
+  return argosWorker.translate(request);
 }
 
 async function translateWithArgosPython(request) {
@@ -224,6 +293,11 @@ async function translateLocally(request) {
     const bundledPath = bundledTranslatorPath();
     if (fs.existsSync(bundledPath)) {
       return await translateWithBundledExecutable(request);
+    }
+
+    const bundledPython = bundledPythonPath();
+    if (fs.existsSync(bundledPython)) {
+      return await translateWithBundledPython(request);
     }
 
     return await translateWithArgosPython(request);

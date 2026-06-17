@@ -1,7 +1,7 @@
-import type { AssistantSettings, DocumentSaveData } from "./types";
+﻿import type { AssistantSettings, DocumentSaveData, PaperAnnotation } from "./types";
 
 const namespace = "pdf-reading";
-const documentVersion = 1;
+const documentVersion = 2;
 
 type DesktopStorageBridge = {
   loadDocument: (paperKey: string) => DocumentSaveData | null;
@@ -74,6 +74,10 @@ type DesktopFileBridge = {
 
 type DesktopAppBridge = {
   ready: () => void;
+  getDataDirectory: () => Promise<{ path: string; usingCustom: boolean }>;
+  chooseDataDirectory: () => Promise<{ canceled: boolean; path?: string }>;
+  setDataDirectory: (payload: { path: string; migrate?: boolean }) => Promise<{ changed: boolean; path: string; restartRequired: boolean }>;
+  restart: () => Promise<{ ok: boolean }>;
 };
 
 declare global {
@@ -138,19 +142,68 @@ function normalizeAssistantSettings(saved?: LegacyAssistantSettings | null): Ass
   };
 }
 
+function normalizeAnnotation(annotation: PaperAnnotation): PaperAnnotation {
+  return {
+    ...annotation,
+    kind: annotation.kind === "text" ? "text" : "area",
+    textRange:
+      annotation.kind === "text" && annotation.textRange && typeof annotation.textRange.start === "number" && typeof annotation.textRange.end === "number"
+        ? {
+            start: Math.max(0, Math.min(annotation.textRange.start, annotation.textRange.end)),
+            end: Math.max(annotation.textRange.start, annotation.textRange.end),
+            text: annotation.textRange.text
+          }
+        : undefined,
+    hasNote: annotation.hasNote ?? annotation.note.trim().length > 0
+  };
+}
+
+function normalizeDocument(saved: DocumentSaveData | null): DocumentSaveData | null {
+  if (!saved || typeof saved !== "object" || !Array.isArray(saved.annotations) || !Array.isArray(saved.sheetNotes)) return null;
+
+  return {
+    ...saved,
+    version: documentVersion,
+    annotations: saved.annotations.map((annotation) => normalizeAnnotation(annotation as PaperAnnotation)),
+    assistantHistory: saved.assistantHistory ?? []
+  };
+}
+
+export const appBridge = {
+  async getDataDirectory() {
+    return window.pdfReadingApp?.getDataDirectory() ?? { path: "", usingCustom: false };
+  },
+
+  async chooseDataDirectory() {
+    return window.pdfReadingApp?.chooseDataDirectory() ?? { canceled: true, path: undefined };
+  },
+
+  async setDataDirectory(path: string, migrate = true) {
+    if (!window.pdfReadingApp?.setDataDirectory) {
+      throw new Error("DATA_DIRECTORY_UNAVAILABLE");
+    }
+    return window.pdfReadingApp.setDataDirectory({ path, migrate });
+  },
+
+  async restart() {
+    return window.pdfReadingApp?.restart?.();
+  }
+};
+
 export const storage = {
   loadDocument(paperKey: string): DocumentSaveData {
-    const desktopDocument = window.pdfReadingStorage?.loadDocument(paperKey);
-    if (desktopDocument?.version === documentVersion) return desktopDocument;
+    const desktopDocument = normalizeDocument(window.pdfReadingStorage?.loadDocument(paperKey) ?? null);
+    if (desktopDocument) return desktopDocument;
 
-    const savedDocument = parseJson<DocumentSaveData>(window.localStorage.getItem(documentStorageKey(paperKey)));
-    if (savedDocument?.version === documentVersion) return savedDocument;
+    const savedDocument = normalizeDocument(parseJson<DocumentSaveData>(window.localStorage.getItem(documentStorageKey(paperKey))));
+    if (savedDocument) return savedDocument;
 
     return {
       version: documentVersion,
       paperKey,
       annotations: [],
       sheetNotes: [],
+      assistantHistory: [],
       updatedAt: new Date().toISOString()
     };
   },
@@ -179,3 +232,4 @@ export const storage = {
     window.localStorage.setItem(assistantSettingsKey(), JSON.stringify(settings));
   }
 };
+

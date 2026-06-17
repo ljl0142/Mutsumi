@@ -14,8 +14,11 @@
     "desktop": "npm run build && electron electron/main.cjs",
     "preview": "vite preview --host 127.0.0.1",
     "service:dev": "node server/index.cjs",
-    "pack": "npm run build && set ELECTRON_BUILDER_CACHE=.builder-cache&& electron-builder --dir && node electron/applyIcon.cjs",
-    "dist": "npm run build && set ELECTRON_BUILDER_CACHE=.builder-cache&& electron-builder"
+    "pdfium:prepare": "node scripts/prepare-local-pdfium.cjs",
+    "translator:prepare": "node scripts/prepare-local-translator.cjs",
+    "pack": "npm run package:clean-runtime && npm run pdfium:prepare && npm run translator:prepare && npm run build && set ELECTRON_BUILDER_CACHE=.builder-cache&& electron-builder --dir",
+    "dist": "npm run package:clean-runtime && npm run pdfium:prepare && npm run translator:prepare && npm run build && set ELECTRON_BUILDER_CACHE=.builder-cache&& electron-builder",
+    "package:clean-runtime": "node scripts/clean-runtime-artifacts.cjs"
   },
   "build": {
     "appId": "com.mutsumi.app",
@@ -24,11 +27,14 @@
     "directories": {
       "output": "release"
     },
+    "afterPack": "electron/afterPack.cjs",
     "files": [
       "dist/**/*",
       "electron/**/*",
       "build/**/*",
-      "package.json"
+      "package.json",
+      "!electron/**/*.log",
+      "!electron/**/__pycache__/**"
     ],
     "extraResources": [
       {
@@ -37,7 +43,10 @@
         "filter": [
           "**/*",
           "!**/__pycache__/**",
-          "!**/*.pyc"
+          "!**/*.pyc",
+          "!**/*.pyo",
+          "!**/.DS_Store",
+          "!**/Thumbs.db"
         ]
       }
     ],
@@ -47,12 +56,6 @@
       "target": [
         {
           "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "portable",
           "arch": [
             "x64"
           ]

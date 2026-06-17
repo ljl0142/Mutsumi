@@ -30,18 +30,21 @@ import {
 } from "lucide-react";
 import appIconUrl from "../build/icon.png";
 import { pdfjsLib } from "./pdfWorker";
-import { defaultAssistantSettings, getPaperKey, storage } from "./storage";
+import { appBridge, defaultAssistantSettings, getPaperKey, storage } from "./storage";
 import type {
+  AnnotationKind,
   AnnotationRect,
   AnnotationStyle,
   AnnotationTool,
   AssistantSettings,
+  AssistantHistoryItem,
   CloudProvider,
   DocumentSaveData,
   PaperAnnotation,
   PaperSheetNote,
   PaperSource,
-  ReadingState
+  ReadingState,
+  TextAnnotationRange
 } from "./types";
 
 type PdfDocument = Awaited<ReturnType<typeof pdfjsLib.getDocument>["promise"]>;
@@ -74,6 +77,7 @@ type TextSelectionState = {
   page: number;
   position: { left: number; top: number };
   rects?: AnnotationRect[];
+  range?: TextAnnotationRange;
 };
 
 type AnnotationGeometry = {
@@ -163,6 +167,19 @@ const englishTranslations: Record<string, string> = {
   freeQuotaRemaining: "{remaining} of {limit} requests remaining this month",
   freeQuotaUnavailable: "Free quota is currently unavailable",
   defaultFreeModel: "Qwen is used by default",
+  dataDirectory: "Data directory",
+  dataDirectoryDescription: "Choose where Mutsumi stores notes, settings, models, and cache",
+  currentLocation: "Current location",
+  usingDefaultLocation: "Default location",
+  usingCustomLocation: "Custom location",
+  chooseLocation: "Choose location",
+  migrateData: "Migrate existing data",
+  restartToApply: "Mutsumi will restart to apply the new location",
+  updatingLocation: "Updating...",
+  dataDirectorySaved: "Data location updated. Restarting Mutsumi...",
+  dataDirectoryUnavailable: "This build cannot change the data directory yet.",
+  selectDirectoryFailed: "Could not change the data directory.",
+  nestedDataDirectoryError: "Please choose a folder outside the current data directory.",
   configured: "Configured",
   notConfigured: "Not configured",
   apiKeyPlaceholder: "Enter {provider} API key",
@@ -178,6 +195,15 @@ const englishTranslations: Record<string, string> = {
   processing: "Processing...",
   translationResult: "Translation",
   answer: "Answer",
+  recentQueries: "Recent queries",
+  noRecentQueries: "No recent queries yet",
+  collapseHistory: "Collapse",
+  clearHistory: "Clear",
+  deleteHistory: "Delete",
+  ownApi: "Own API",
+  freeQuotaSource: "Free quota",
+  localSource: "Local",
+  askedQuestion: "Question",
   autoModelHint: "Auto mode prioritizes {provider}; if unavailable, local translation is used.",
   askModelHint: "Questions use {provider}.",
   freeModelHint: "Mutsumi's free quota uses Qwen. Add a {provider} API key in Settings to use your own model.",
@@ -220,10 +246,25 @@ const chineseTranslations: Record<string, string> = {
   chooseLanguage: "选择界面语言", interfaceLanguage: "界面语言", api: "API", apiDescription: "用于云端翻译和提问",
   freeQuota: "Mutsumi 免费额度", freeQuotaRemaining: "本月剩余 {remaining} / {limit} 次", freeQuotaUnavailable: "免费额度暂时不可用",
   defaultFreeModel: "默认使用 Qwen",
+  dataDirectory: "数据目录",
+  dataDirectoryDescription: "选择 Mutsumi 保存注释、设置、模型和缓存的位置",
+  currentLocation: "当前位置",
+  usingDefaultLocation: "默认位置",
+  usingCustomLocation: "自定义位置",
+  chooseLocation: "选择位置",
+  migrateData: "迁移现有数据",
+  restartToApply: "更改后 Mutsumi 会自动重启生效",
+  updatingLocation: "正在更新...",
+  dataDirectorySaved: "数据目录已更新，Mutsumi 正在重启...",
+  dataDirectoryUnavailable: "当前版本暂不支持修改数据目录。",
+  selectDirectoryFailed: "修改数据目录失败。",
+  nestedDataDirectoryError: "请选择当前数据目录之外的文件夹。",
   configured: "已设置", notConfigured: "未设置", apiKeyPlaceholder: "输入 {provider} API key", clear: "清除",
   aiEmpty: "选中文本后点击翻译或提问，这里会显示上下文。", sourcePage: "来源：第 {page} 页",
   questionPlaceholder: "输入你想追问的问题", mode: "模式", automatic: "自动", cloud: "云端", local: "本地", model: "模型",
   processing: "处理中...", translationResult: "翻译结果", answer: "回答",
+  recentQueries: "最近查询", noRecentQueries: "还没有查询记录", collapseHistory: "收起", clearHistory: "清空", deleteHistory: "删除",
+  ownApi: "自有 API", freeQuotaSource: "免费额度", localSource: "本地", askedQuestion: "问题",
   autoModelHint: "自动模式会优先使用 {provider}；模型不可用时尝试本地翻译。", askModelHint: "提问会使用 {provider}。",
   freeModelHint: "免费额度默认使用 Qwen；在设置中填写 {provider} API key 后可使用自己的模型。",
   thumbnailEmpty: "打开 PDF 后显示页面缩略图。", searchText: "搜索文本", indexing: "正在建立搜索索引...",
@@ -1289,7 +1330,7 @@ function getNearestTextChar(chars: TextCharBox[], x: number) {
     .sort((left, right) => left.distance - right.distance || left.char.index - right.char.index)[0].char;
 }
 
-function buildCustomTextSelection(
+function buildTextSelectionGeometry(
   model: TextPageModel | null,
   startIndex: number,
   endIndex: number,
@@ -1329,13 +1370,30 @@ function buildCustomTextSelection(
     };
   });
   const rects = tightenNormalizedSelectionRects(rawRects, pageSize);
-
-  const firstRect = rects[0];
-  const text = model.text.slice(start, end).replace(/\s+\n/g, "\n").trim();
-  if (!text) return null;
+  const selectedText = model.text.slice(start, end).replace(/\s+\n/g, "\n").trim();
+  if (!selectedText || !rects.length) return null;
   return {
-    text,
+    text: selectedText,
     rects,
+    range: {
+      start,
+      end,
+      text: selectedText
+    }
+  };
+}
+
+function buildCustomTextSelection(
+  model: TextPageModel | null,
+  startIndex: number,
+  endIndex: number,
+  pageSize: { width: number; height: number }
+) {
+  const selection = buildTextSelectionGeometry(model, startIndex, endIndex, pageSize);
+  if (!selection) return null;
+  const firstRect = selection.rects[0];
+  return {
+    ...selection,
     toolbarPoint: {
       left: pageSize.width * (firstRect.x + firstRect.width / 2),
       top: pageSize.height * firstRect.y
@@ -1412,9 +1470,19 @@ function buildPdfiumNativeSelection(result: PdfiumTextSelectionResult, pageSize:
   }));
   const rects = tightenNormalizedSelectionRects(rawRects, pageSize);
   const firstRect = rects[0];
+  const selectedText = result.text.trim();
+  const range =
+    Number.isFinite(result.start) && Number.isFinite(result.end)
+      ? {
+          start: result.start ?? 0,
+          end: result.end ?? 0,
+          text: selectedText
+        }
+      : undefined;
   return {
-    text: result.text.trim(),
+    text: selectedText,
     rects,
+    range,
     toolbarPoint: {
       left: pageSize.width * (firstRect.x + firstRect.width / 2),
       top: pageSize.height * firstRect.y
@@ -1545,40 +1613,73 @@ function applyCanvasHighlights(
   context: CanvasRenderingContext2D,
   cssSize: { width: number; height: number },
   pixelRatio: number,
-  annotations: PaperAnnotation[]
+  annotations: PaperAnnotation[],
+  textModel?: TextPageModel | null
 ) {
   const highlightAnnotations = annotations.filter((annotation) => annotation.style === "highlight");
   if (!highlightAnnotations.length) return;
 
-  const canvas = context.canvas;
-  const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
-  const data = imageData.data;
+  context.save();
+  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+  context.globalCompositeOperation = "multiply";
 
   highlightAnnotations.forEach((annotation) => {
     const [red, green, blue] = hexToRgb(highlightDisplayColor(annotation.color));
-    const alpha = 0.62;
-    const redFactor = 1 - alpha + alpha * (red / 255);
-    const greenFactor = 1 - alpha + alpha * (green / 255);
-    const blueFactor = 1 - alpha + alpha * (blue / 255);
+    const alpha = annotation.kind === "text" ? 0.48 : 0.58;
+    context.fillStyle = `rgba(${red}, ${green}, ${blue}, ${alpha})`;
 
-    annotationRects(annotation).forEach((rect) => {
-      const left = Math.max(0, Math.floor(rect.x * cssSize.width * pixelRatio));
-      const top = Math.max(0, Math.floor(rect.y * cssSize.height * pixelRatio));
-      const right = Math.min(canvas.width, Math.ceil((rect.x + rect.width) * cssSize.width * pixelRatio));
-      const bottom = Math.min(canvas.height, Math.ceil((rect.y + rect.height) * cssSize.height * pixelRatio));
-
-      for (let y = top; y < bottom; y += 1) {
-        for (let x = left; x < right; x += 1) {
-          const index = (y * canvas.width + x) * 4;
-          data[index] = Math.round(data[index] * redFactor);
-          data[index + 1] = Math.round(data[index + 1] * greenFactor);
-          data[index + 2] = Math.round(data[index + 2] * blueFactor);
-        }
-      }
+    resolvedAnnotationRects(annotation, textModel ?? null, cssSize).forEach((rect) => {
+      const left = rect.x * cssSize.width;
+      const top = rect.y * cssSize.height;
+      const width = rect.width * cssSize.width;
+      const height = rect.height * cssSize.height;
+      if (width <= 0 || height <= 0) return;
+      context.fillRect(left, top, width, height);
     });
   });
 
-  context.putImageData(imageData, 0, 0);
+  context.restore();
+}
+
+function buildHighlightExclusionRects(
+  rect: AnnotationRect,
+  cssSize: { width: number; height: number },
+  pixelRatio: number,
+  textModel?: TextPageModel | null
+) {
+  if (!textModel?.chars?.length) return [] as Array<{ left: number; top: number; right: number; bottom: number }>;
+
+  const rectLeft = rect.x * cssSize.width;
+  const rectTop = rect.y * cssSize.height;
+  const rectRight = (rect.x + rect.width) * cssSize.width;
+  const rectBottom = (rect.y + rect.height) * cssSize.height;
+
+  return textModel.chars
+    .filter((char) => char.char.trim())
+    .filter((char) => {
+      const charLeft = char.x;
+      const charTop = char.y;
+      const charRight = char.x + char.width;
+      const charBottom = char.y + char.height;
+      return !(charRight <= rectLeft || charLeft >= rectRight || charBottom <= rectTop || charTop >= rectBottom);
+    })
+    .map((char) => {
+      const expandX = Math.max(1 * pixelRatio, char.width * pixelRatio * 0.05);
+      const expandY = Math.max(1.25 * pixelRatio, char.height * pixelRatio * 0.16);
+      return {
+        left: Math.max(0, Math.floor(char.x * pixelRatio - expandX)),
+        top: Math.max(0, Math.floor(char.y * pixelRatio - expandY)),
+        right: Math.min(Math.ceil((char.x + char.width) * pixelRatio + expandX), Math.ceil(cssSize.width * pixelRatio)),
+        bottom: Math.min(Math.ceil((char.y + char.height) * pixelRatio + expandY), Math.ceil(cssSize.height * pixelRatio))
+      };
+    });
+}
+
+function isPointInsideRects(x: number, y: number, rects: Array<{ left: number; top: number; right: number; bottom: number }>) {
+  for (const rect of rects) {
+    if (x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom) return true;
+  }
+  return false;
 }
 
 function hexToRgb(color: string) {
@@ -1661,6 +1762,7 @@ export function App() {
   const [tool, setTool] = useState<AnnotationTool>(defaultTool);
   const [annotations, setAnnotations] = useState<PaperAnnotation[]>([]);
   const [sheetNotes, setSheetNotes] = useState<PaperSheetNote[]>([]);
+  const [assistantHistory, setAssistantHistory] = useState<AssistantHistoryItem[]>([]);
   const [activeSheetId, setActiveSheetId] = useState<string | null>(null);
   const [sheetTrayOpen, setSheetTrayOpen] = useState(false);
   const [textSelection, setTextSelection] = useState<TextSelectionState | null>(null);
@@ -1674,6 +1776,7 @@ export function App() {
   const currentFileRef = useRef<File | null>(null);
   const appReadySentRef = useRef(false);
   const noteRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+  const noteFocusRequestRef = useRef<string | null>(null);
   const viewMenuRef = useRef<HTMLDivElement | null>(null);
   const pageCanvasCacheRef = useRef<PageCanvasCache>(new Map());
   const zoomAnchorRef = useRef<ZoomAnchor | null>(null);
@@ -1816,6 +1919,7 @@ export function App() {
       }))
     );
     setSheetNotes(savedDocument.sheetNotes);
+    setAssistantHistory(savedDocument.assistantHistory ?? []);
     setSavedReading(savedDocument.reading ?? null);
     setActiveSheetId(null);
     setSheetTrayOpen(false);
@@ -1900,7 +2004,7 @@ export function App() {
           const viewport = page.getViewport({ scale: 1, rotation: reading.rotation });
           setPageSizes((sizes) => ({
             ...sizes,
-            [pageNumber]: { width: viewport.width * reading.scale, height: viewport.height * reading.scale }
+            [pageNumber]: { width: viewport.width, height: viewport.height }
           }));
         } catch {
           // Individual page size failures should not block the rest of the document.
@@ -1973,6 +2077,7 @@ export function App() {
       paperKey,
       annotations,
       sheetNotes,
+      assistantHistory,
       reading: {
         currentPage: reading.currentPage,
         scale: reading.scale,
@@ -1989,6 +2094,7 @@ export function App() {
     return () => window.clearTimeout(saveTimer);
   }, [
     annotations,
+    assistantHistory,
     paperKey,
     pdf,
     reading.currentPage,
@@ -2025,7 +2131,10 @@ export function App() {
 
   useEffect(() => {
     if (!activeAnnotationId) return;
+    if (noteFocusRequestRef.current !== activeAnnotationId) return;
+    noteFocusRequestRef.current = null;
     noteRefs.current[activeAnnotationId]?.focus();
+    setActiveAnnotationId(null);
   }, [activeAnnotationId, currentAnnotations.length]);
 
   useEffect(() => {
@@ -2115,11 +2224,18 @@ export function App() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [pageStep, reading.currentPage]);
 
-  const addAnnotation = (page: number, geometry: AnnotationRect | AnnotationGeometry, style: AnnotationStyle = tool.style) => {
+  const addAnnotation = (
+    page: number,
+    geometry: AnnotationRect | AnnotationGeometry,
+    style: AnnotationStyle | { style?: AnnotationStyle; kind?: AnnotationKind; textRange?: TextAnnotationRange } = tool.style
+  ) => {
     if (!paperKey) return;
 
     const rect = "rect" in geometry ? geometry.rect : geometry;
     const rects = "rect" in geometry ? geometry.rects : undefined;
+    const annotationStyle = typeof style === "string" ? style : style.style ?? tool.style;
+    const annotationKind = typeof style === "string" ? "area" : style.kind ?? "area";
+    const textRange = typeof style === "string" ? undefined : style.textRange;
     const now = new Date().toISOString();
     const annotation: PaperAnnotation = {
       id: crypto.randomUUID(),
@@ -2128,7 +2244,9 @@ export function App() {
       rect,
       rects,
       color: tool.color,
-      style,
+      style: annotationStyle,
+      kind: annotationKind,
+      textRange,
       hasNote: false,
       note: "",
       createdAt: now,
@@ -2144,6 +2262,7 @@ export function App() {
 
   const createNoteForAnnotation = (id: string) => {
     const target = annotations.find((annotation) => annotation.id === id);
+    noteFocusRequestRef.current = id;
     setAnnotations((items) =>
       items.map((annotation) =>
         annotation.id === id ? { ...annotation, hasNote: true, updatedAt: new Date().toISOString() } : annotation
@@ -2189,6 +2308,23 @@ export function App() {
     setPendingAnnotationId((pendingId) => (pendingId === id ? null : pendingId));
   };
 
+  const addAssistantHistory = useCallback((draft: AssistantDraft, result: string, provider: NonNullable<AssistantDraft["provider"]>) => {
+    const hasPersonalKey = provider === "cloud" && Boolean(assistantSettings.apiKeys[assistantSettings.cloudProvider]?.trim());
+    const item: AssistantHistoryItem = {
+      id: crypto.randomUUID(),
+      mode: draft.mode,
+      page: draft.page,
+      text: draft.text,
+      question: draft.mode === "ask" ? draft.question.trim() : undefined,
+      result,
+      provider,
+      cloudProvider: provider === "cloud" ? assistantSettings.cloudProvider : undefined,
+      source: provider === "local" ? "local" : hasPersonalKey ? "personal" : "free",
+      createdAt: new Date().toISOString()
+    };
+    setAssistantHistory((items) => [item, ...items].slice(0, 10));
+  }, [assistantSettings.apiKeys, assistantSettings.cloudProvider]);
+
   const runAssistant = useCallback(async () => {
     if (!assistantDraft) return;
     if (assistantDraft.mode === "ask" && !assistantDraft.question.trim()) {
@@ -2225,6 +2361,7 @@ export function App() {
       setAssistantDraft((current) =>
         current ? { ...current, status: "done", result, error: "", provider, notice: "" } : current
       );
+      addAssistantHistory(assistantDraft, result, provider);
       window.pdfReadingAssistant?.quota?.().then(setFreeQuota).catch(() => undefined);
     } catch (errorValue) {
       const message = localizeErrorMessage(appLanguage, getUserFacingErrorMessage(errorValue));
@@ -2245,6 +2382,7 @@ export function App() {
           setAssistantDraft((current) =>
             current ? { ...current, status: "done", result, error: "", provider: "local", notice: "" } : current
           );
+          addAssistantHistory(assistantDraft, result, "local");
           return;
         } catch {
           // Keep the first cloud error visible when both routes fail.
@@ -2255,7 +2393,7 @@ export function App() {
         current ? { ...current, status: "error", result: "", error: message, provider, notice: "" } : current
       );
     }
-  }, [appLanguage, assistantDraft, assistantSettings, t]);
+  }, [addAssistantHistory, appLanguage, assistantDraft, assistantSettings, t]);
 
   const selectAnnotation = (id: string) => {
     setActiveAnnotationId(id);
@@ -2530,7 +2668,10 @@ export function App() {
               ) : (
                 <AiPanel
                   assistantDraft={assistantDraft}
+                  history={assistantHistory}
                   settings={assistantSettings}
+                  onDeleteHistory={(id) => setAssistantHistory((items) => items.filter((item) => item.id !== id))}
+                  onClearHistory={() => setAssistantHistory([])}
                   onChange={setAssistantDraft}
                   onRun={runAssistant}
                   onSettingsChange={setAssistantSettings}
@@ -2573,9 +2714,9 @@ export function App() {
             pageCanvasCache={pageCanvasCacheRef.current}
             onPageSize={(page, size) =>
               setPageSizes((sizes) =>
-                sizes[page]?.width === size.width && sizes[page]?.height === size.height
+                sizes[page]?.width === size.width / reading.scale && sizes[page]?.height === size.height / reading.scale
                   ? sizes
-                  : { ...sizes, [page]: size }
+                  : { ...sizes, [page]: { width: size.width / reading.scale, height: size.height / reading.scale } }
               )
             }
             onZoomAnchor={(anchor) => {
@@ -2618,10 +2759,20 @@ export function App() {
               onHighlight={() => {
                 if (!textSelection.rects?.length) return;
                 const rects = expandAnnotationRects(textSelection.rects);
-                addAnnotation(textSelection.page, {
-                  rect: boundingAnnotationRect(rects),
-                  rects
-                }, "highlight");
+                addAnnotation(
+                  textSelection.page,
+                  {
+                    rect: boundingAnnotationRect(rects),
+                    rects
+                  },
+                  textSelection.range
+                    ? {
+                        style: "highlight",
+                        kind: "text",
+                        textRange: textSelection.range
+                      }
+                    : "highlight"
+                );
                 setTextSelection(null);
               }}
             />
@@ -3014,7 +3165,7 @@ function PdfStage({
               pageNumber={pageNumber}
               reading={reading}
               canvasPixelRatio={canvasPixelRatio}
-              initialPageSize={pageSizes[pageNumber]}
+              initialPageSize={scalePageSize(pageSizes[pageNumber], reading)}
               pageCanvasCache={pageCanvasCache}
               tool={tool}
               annotations={annotations.filter((annotation) => annotation.page === pageNumber)}
@@ -3043,7 +3194,7 @@ function PdfStage({
             <PagePlaceholder
               key={pageNumber}
               pageNumber={pageNumber}
-              pageSize={pageSizes[pageNumber]}
+              pageSize={scalePageSize(pageSizes[pageNumber], reading)}
               reading={reading}
             />
           )
@@ -3079,6 +3230,14 @@ function getFallbackPageSize(reading: ReadingState) {
   return {
     width: (reading.rotation % 180 === 0 ? 690 : 890) * reading.scale,
     height: (reading.rotation % 180 === 0 ? 890 : 690) * reading.scale
+  };
+}
+
+function scalePageSize(pageSize: { width: number; height: number } | undefined, reading: ReadingState) {
+  if (!pageSize) return undefined;
+  return {
+    width: pageSize.width * reading.scale,
+    height: pageSize.height * reading.scale
   };
 }
 
@@ -3154,6 +3313,7 @@ function PdfPageView({
 }) {
   const t = useUiText();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const highlightCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
   const [pageSize, setPageSize] = useState(initialPageSize ?? getFallbackPageSize(reading));
   const [draftGeometry, setDraftGeometry] = useState<AnnotationGeometry | null>(null);
@@ -3232,7 +3392,6 @@ function PdfPageView({
         context.drawImage(cachedCanvas, 0, 0);
         const cachedEngine = cachedCanvas.dataset.renderEngine as "pdfium" | "pdfjs" | "pdfjs-fallback" | undefined;
         if (cachedEngine && Number.isFinite(cachedWidth) && Number.isFinite(cachedHeight) && cachedWidth > 0) {
-          applyCanvasHighlights(context, { width: cachedWidth, height: cachedHeight }, canvas.width / cachedWidth, annotations);
           canvas.dataset.renderEngine = cachedEngine;
           setRenderEngine(cachedEngine);
           setRenderedAnnotationKey(cachedEngine === "pdfium" ? annotationRenderKey : "");
@@ -3286,13 +3445,20 @@ function PdfPageView({
         }
         if (isCancelled) return true;
 
+        const pdfiumTextModel = isTextPageModel(result.textModel)
+          ? scaleTextPageModel({
+              ...result.textModel,
+              words: result.textModel.words?.length ? result.textModel.words : buildTextWords(result.textModel.text, result.textModel.chars),
+              source: "pdfium" as const
+            }, 1 / renderPixelRatio)
+          : null;
+
         canvas.width = nextCanvas.width;
         canvas.height = nextCanvas.height;
         canvas.style.width = nextCanvas.style.width;
         canvas.style.height = nextCanvas.style.height;
         renderContext.setTransform(1, 0, 0, 1, 0, 0);
         renderContext.drawImage(nextCanvas, 0, 0);
-        applyCanvasHighlights(renderContext, { width: cssWidth, height: cssHeight }, renderPixelRatio, annotations);
         setPageSize({ width: cssWidth, height: cssHeight });
         onPageSize(pageNumber, { width: cssWidth, height: cssHeight });
         canvas.dataset.renderEngine = "pdfium";
@@ -3303,15 +3469,9 @@ function PdfPageView({
         nextCanvas.dataset.renderEngine = "pdfium";
         pageCanvasCache.set(key, nextCanvas);
 
-        if (isTextPageModel(result.textModel)) {
-          const rawModel = {
-            ...result.textModel,
-            words: result.textModel.words?.length ? result.textModel.words : buildTextWords(result.textModel.text, result.textModel.chars),
-            source: "pdfium" as const
-          };
-          const model = scaleTextPageModel(rawModel, 1 / renderPixelRatio);
-          setTextModel(model);
-          onTextModel(pageNumber, model);
+        if (pdfiumTextModel) {
+          setTextModel(pdfiumTextModel);
+          onTextModel(pageNumber, pdfiumTextModel);
         }
         textLayerContainer.replaceChildren();
         return true;
@@ -3466,6 +3626,26 @@ function PdfPageView({
     };
   }, [annotationRenderKey, canvasPixelRatio, pageCanvasCache, pdf, pdfData, pageNumber, reading.flowMode, reading.rotation, reading.scale]);
 
+  useEffect(() => {
+    const overlayCanvas = highlightCanvasRef.current;
+    const baseCanvas = canvasRef.current;
+    if (!overlayCanvas || !baseCanvas || !pageSize.width || !pageSize.height) return;
+
+    overlayCanvas.width = baseCanvas.width;
+    overlayCanvas.height = baseCanvas.height;
+    overlayCanvas.style.width = baseCanvas.style.width;
+    overlayCanvas.style.height = baseCanvas.style.height;
+
+    const overlayContext = overlayCanvas.getContext("2d");
+    if (!overlayContext) return;
+
+    overlayContext.setTransform(1, 0, 0, 1, 0, 0);
+    overlayContext.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+
+    const overlayPixelRatio = pageSize.width > 0 ? overlayCanvas.width / pageSize.width : canvasPixelRatio;
+    applyCanvasHighlights(overlayContext, pageSize, overlayPixelRatio, annotations, textModel);
+  }, [annotationRenderKey, canvasPixelRatio, pageSize.height, pageSize.width, renderEngine, textModel, annotations]);
+
   useEffect(() => () => {
     if (textSelectionFrameRef.current !== null) cancelAnimationFrame(textSelectionFrameRef.current);
   }, []);
@@ -3539,6 +3719,7 @@ function PdfPageView({
       }}
     >
       <canvas ref={canvasRef} />
+      <canvas className="highlight-canvas" ref={highlightCanvasRef} />
       <div
         className={`textLayer text-layer ${tool.mode === "select" ? "selectable" : ""}`}
         ref={textLayerRef}
@@ -3625,6 +3806,7 @@ function PdfPageView({
             text: selection.text,
             page: pageNumber,
             rects: selection.rects,
+            range: selection.range,
             position: {
               left: bounds.left + selection.toolbarPoint.left,
               top: Math.max(8, bounds.top + selection.toolbarPoint.top - 42)
@@ -3634,7 +3816,7 @@ function PdfPageView({
       />
       <div className="annotation-visual-layer">
         {annotations.map((annotation) => (
-          <AnnotationVisual annotation={annotation} key={annotation.id} pageSize={pageSize} />
+          <AnnotationVisual annotation={annotation} key={annotation.id} pageSize={pageSize} textModel={textModel} />
         ))}
       </div>
       {tool.mode === "select" && textSelectionDraft && (
@@ -3732,7 +3914,7 @@ function PdfPageView({
           </div>
         )}
         {draftGeometry && (
-          <div className={`annotation-draft ${tool.style}`} style={markStyle({ ...draftGeometry, id: "draft", paperKey: "", page: pageNumber, color: tool.color, style: tool.style, hasNote: false, note: "", createdAt: "", updatedAt: "" }, pageSize)} />
+          <div className={`annotation-draft ${tool.style}`} style={markStyle({ ...draftGeometry, id: "draft", paperKey: "", page: pageNumber, color: tool.color, style: tool.style, kind: "area", hasNote: false, note: "", createdAt: "", updatedAt: "" }, pageSize)} />
         )}
       </div>
     </div>
@@ -3741,25 +3923,30 @@ function PdfPageView({
 
 function AnnotationVisual({
   annotation,
-  pageSize
+  pageSize,
+  textModel
 }: {
   annotation: PaperAnnotation;
   pageSize: { width: number; height: number };
+  textModel?: TextPageModel | null;
 }) {
-  const rects = annotationRects(annotation);
+  if (annotation.style === "highlight") return null;
+  const rects = resolvedAnnotationRects(annotation, textModel ?? null, pageSize);
+  if (!rects.length) return null;
+  const bounds = boundingAnnotationRect(rects);
 
   return (
     <div
-      className={`annotation-visual ${annotation.style} ${rects.length > 1 ? "multi" : ""}`}
-      style={markStyle(annotation, pageSize)}
+      className={`annotation-visual ${annotation.style} ${annotation.kind} ${rects.length > 1 ? "multi" : ""}`}
+      style={markStyleForRect(bounds, annotation.color, pageSize)}
     >
       {rects.length > 1 && (
-        <div className={`annotation-segments ${annotation.style}`}>
+        <div className={`annotation-segments ${annotation.style} ${annotation.kind}`}>
           {rects.map((rect, index) => (
             <div
-              className={`annotation-segment ${annotation.style}`}
+              className={`annotation-segment ${annotation.style} ${annotation.kind}`}
               key={index}
-              style={segmentStyle(annotation, rect, pageSize)}
+              style={segmentStyleForRect(bounds, annotation.color, rect, pageSize)}
             />
           ))}
         </div>
@@ -3962,6 +4149,24 @@ function SettingsDialog({
 }) {
   const theme: AppTheme = "default";
   const t = useUiText();
+  const [dataDirectory, setDataDirectory] = useState<{ path: string; usingCustom: boolean } | null>(null);
+  const [dataDirectoryBusy, setDataDirectoryBusy] = useState(false);
+  const [migrateData, setMigrateData] = useState(true);
+  const [dataDirectoryMessage, setDataDirectoryMessage] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    appBridge.getDataDirectory()
+      .then((value) => {
+        if (active) setDataDirectory(value);
+      })
+      .catch(() => {
+        if (active) setDataDirectory({ path: "", usingCustom: false });
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const updateApiKey = (provider: CloudProvider, value: string) => {
     onSettingsChange({
@@ -3971,6 +4176,34 @@ function SettingsDialog({
         [provider]: value
       }
     });
+  };
+
+  const handleChangeDataDirectory = async () => {
+    try {
+      setDataDirectoryMessage("");
+      setDataDirectoryBusy(true);
+      const selection = await appBridge.chooseDataDirectory();
+      if (selection.canceled) return;
+      const selectedPath = selection.path;
+      if (!selectedPath) return;
+      const result = await appBridge.setDataDirectory(selectedPath, migrateData);
+      setDataDirectory({ path: result.path, usingCustom: true });
+      setDataDirectoryMessage(t("dataDirectorySaved"));
+      if (result.restartRequired) {
+        await appBridge.restart();
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message === "DATA_DIRECTORY_NESTED") {
+        setDataDirectoryMessage(t("nestedDataDirectoryError"));
+      } else if (message === "DATA_DIRECTORY_UNAVAILABLE") {
+        setDataDirectoryMessage(t("dataDirectoryUnavailable"));
+      } else {
+        setDataDirectoryMessage(t("selectDirectoryFailed"));
+      }
+    } finally {
+      setDataDirectoryBusy(false);
+    }
   };
 
   return (
@@ -4011,6 +4244,31 @@ function SettingsDialog({
               <option value="en">English</option>
             </select>
           </label>
+        </div>
+
+        <div className="settings-section">
+          <div className="settings-section-title">
+            <h3>{t("dataDirectory")}</h3>
+            <span>{t("dataDirectoryDescription")}</span>
+          </div>
+          <div className="api-key-row">
+            <div className="api-key-heading">
+              <strong>{t("currentLocation")}</strong>
+              <span className={dataDirectory?.usingCustom ? "set" : ""}>{dataDirectory?.usingCustom ? t("usingCustomLocation") : t("usingDefaultLocation")}</span>
+            </div>
+            <div className="settings-path-box">{dataDirectory?.path || "-"}</div>
+            <label className="settings-check-row">
+              <input type="checkbox" checked={migrateData} onChange={(event) => setMigrateData(event.target.checked)} />
+              <span>{t("migrateData")}</span>
+            </label>
+            <div className="settings-action-row">
+              <span className="settings-inline-hint">{t("restartToApply")}</span>
+              <button onClick={handleChangeDataDirectory} disabled={dataDirectoryBusy}>
+                {dataDirectoryBusy ? t("updatingLocation") : t("chooseLocation")}
+              </button>
+            </div>
+            {dataDirectoryMessage ? <span className="settings-message">{dataDirectoryMessage}</span> : null}
+          </div>
         </div>
 
         <div className="settings-section">
@@ -4063,23 +4321,43 @@ function SettingsDialog({
 
 function AiPanel({
   assistantDraft,
+  history,
   settings,
+  onDeleteHistory,
+  onClearHistory,
   onChange,
   onRun,
   onSettingsChange
 }: {
   assistantDraft: AssistantDraft | null;
+  history: AssistantHistoryItem[];
   settings: AssistantSettings;
+  onDeleteHistory: (id: string) => void;
+  onClearHistory: () => void;
   onChange: (draft: AssistantDraft | null) => void;
   onRun: () => void;
   onSettingsChange: (settings: AssistantSettings) => void;
 }) {
   const t = useUiText();
+  const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
+  const historyList = (
+    <AssistantHistoryList
+      expandedId={expandedHistoryId}
+      history={history}
+      onClear={onClearHistory}
+      onDelete={onDeleteHistory}
+      onToggle={(id) => setExpandedHistoryId((current) => (current === id ? null : id))}
+    />
+  );
+
   if (!assistantDraft) {
     return (
-      <div className="ai-panel empty">
-        <Bot size={24} />
-        <p>{t("aiEmpty")}</p>
+      <div className="ai-panel">
+        <div className="ai-panel-empty-message">
+          <Bot size={24} />
+          <p>{t("aiEmpty")}</p>
+        </div>
+        {historyList}
       </div>
     );
   }
@@ -4167,7 +4445,91 @@ function AiPanel({
           </p>
         )}
       </div>
+      {historyList}
     </div>
+  );
+}
+
+function assistantHistorySourceLabel(item: AssistantHistoryItem, t: (key: string, params?: TranslationParams) => string) {
+  if (item.source === "local") return t("localSource");
+  const provider = item.cloudProvider ? cloudProviderPresets[item.cloudProvider]?.label : "Qwen";
+  return `${provider} / ${item.source === "personal" ? t("ownApi") : t("freeQuotaSource")}`;
+}
+
+function assistantHistoryTime(item: AssistantHistoryItem, language: AppLanguage) {
+  return new Intl.DateTimeFormat(language === "en" ? "en-US" : "zh-CN", {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit"
+  }).format(new Date(item.createdAt));
+}
+
+function AssistantHistoryList({
+  expandedId,
+  history,
+  onClear,
+  onDelete,
+  onToggle
+}: {
+  expandedId: string | null;
+  history: AssistantHistoryItem[];
+  onClear: () => void;
+  onDelete: (id: string) => void;
+  onToggle: (id: string) => void;
+}) {
+  const t = useUiText();
+  const language = useContext(AppLanguageContext);
+
+  return (
+    <section className="ai-history">
+      <div className="ai-history-header">
+        <strong>{t("recentQueries")}</strong>
+        <button disabled={history.length === 0} onClick={onClear}>
+          {t("clearHistory")}
+        </button>
+      </div>
+      {history.length === 0 ? (
+        <p className="ai-history-empty">{t("noRecentQueries")}</p>
+      ) : (
+        <div className="ai-history-list">
+          {history.map((item) => {
+            const expanded = expandedId === item.id;
+            return (
+              <article className={`ai-history-card ${expanded ? "expanded" : ""}`} key={item.id}>
+                <button className="ai-history-summary" onClick={() => onToggle(item.id)}>
+                  <span>
+                    {item.mode === "translate" ? t("translate") : t("ask")} · {t("page", { page: item.page })}
+                  </span>
+                  <small>{assistantHistorySourceLabel(item, t)} · {assistantHistoryTime(item, language)}</small>
+                  <p>{item.text}</p>
+                </button>
+                {expanded && (
+                  <div className="ai-history-detail">
+                    {item.question && (
+                      <div>
+                        <strong>{t("askedQuestion")}</strong>
+                        <p>{item.question}</p>
+                      </div>
+                    )}
+                    <div>
+                      <strong>{item.mode === "translate" ? t("translationResult") : t("answer")}</strong>
+                      <pre>{item.result}</pre>
+                    </div>
+                    <div className="ai-history-actions">
+                      <button onClick={() => onToggle(item.id)}>{t("collapseHistory")}</button>
+                      <button className="ai-history-delete" onClick={() => onDelete(item.id)}>
+                        {t("deleteHistory")}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -4416,6 +4778,18 @@ function annotationRects(annotation: PaperAnnotation) {
   return annotation.rects?.length ? annotation.rects : [annotation.rect];
 }
 
+function resolvedAnnotationRects(
+  annotation: PaperAnnotation,
+  textModel: TextPageModel | null,
+  pageSize: { width: number; height: number }
+) {
+  if (annotation.kind === "text" && annotation.textRange) {
+    const selection = buildTextSelectionGeometry(textModel, annotation.textRange.start, annotation.textRange.end, pageSize);
+    if (selection?.rects?.length) return expandAnnotationRects(selection.rects);
+  }
+  return annotationRects(annotation);
+}
+
 function annotationAnchorRect(annotation: PaperAnnotation, edge: "start" | "end") {
   const rects = annotationRects(annotation);
   return edge === "end" ? rects[rects.length - 1] : rects[0];
@@ -4447,23 +4821,42 @@ function highlightDisplayColor(color: string) {
   return colorMap[color] ?? color;
 }
 
-function markStyle(annotation: PaperAnnotation, pageSize: { width: number; height: number }) {
+function markStyleForRect(rect: AnnotationRect, color: string, pageSize: { width: number; height: number }) {
   return {
-    ...rectToStyle(annotation.rect, pageSize),
-    "--mark-color": annotation.color,
-    "--highlight-color": highlightDisplayColor(annotation.color)
+    ...rectToStyle(rect, pageSize),
+    "--mark-color": color,
+    "--highlight-color": highlightDisplayColor(color)
   } as CSSProperties;
 }
 
-function segmentStyle(annotation: PaperAnnotation, rect: AnnotationRect, pageSize: { width: number; height: number }) {
-  const bounds = rectToStyle(annotation.rect, pageSize);
+function markStyle(annotation: PaperAnnotation, pageSize: { width: number; height: number }) {
+  return markStyleForRect(annotation.rect, annotation.color, pageSize);
+}
+
+function segmentStyleForRect(
+  boundsRect: AnnotationRect,
+  color: string,
+  rect: AnnotationRect,
+  pageSize: { width: number; height: number }
+) {
+  const bounds = rectToStyle(boundsRect, pageSize);
   const segment = rectToStyle(rect, pageSize);
   return {
     left: Number(segment.left) - Number(bounds.left),
     top: Number(segment.top) - Number(bounds.top),
     width: Number(segment.width),
     height: Number(segment.height),
-    "--mark-color": annotation.color,
-    "--highlight-color": highlightDisplayColor(annotation.color)
+    "--mark-color": color,
+    "--highlight-color": highlightDisplayColor(color)
   } as CSSProperties;
 }
+
+function segmentStyle(annotation: PaperAnnotation, rect: AnnotationRect, pageSize: { width: number; height: number }) {
+  return segmentStyleForRect(annotation.rect, annotation.color, rect, pageSize);
+}
+
+
+
+
+
+

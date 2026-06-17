@@ -8,7 +8,6 @@ const { getFreeQuota, runFreeAssistant } = require("./freeAssistant.cjs");
 
 const isDev = process.env.NODE_ENV === "development" || process.env.ELECTRON_START_URL;
 const devUrl = process.env.ELECTRON_START_URL || "http://127.0.0.1:5173";
-const customUserDataDir = process.env.PDF_READING_USER_DATA_DIR;
 const freeServiceUrl = process.env.MUTSUMI_SERVICE_URL || (isDev ? "http://127.0.0.1:8787" : "");
 const splashByWebContentsId = new Map();
 let localTranslatorModule = null;
@@ -16,8 +15,49 @@ let ocrTextModule = null;
 
 app.setName("Mutsumi");
 Menu.setApplicationMenu(null);
-if (customUserDataDir) {
-  app.setPath("userData", customUserDataDir);
+
+function bootstrapConfigDir() {
+  return path.join(app.getPath("appData"), "Mutsumi");
+}
+
+function bootstrapConfigPath() {
+  return path.join(bootstrapConfigDir(), "bootstrap.json");
+}
+
+function readJson(filePath) {
+  try {
+    return JSON.parse(fs.readFileSync(filePath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function writeJson(filePath, value) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(value, null, 2), "utf8");
+}
+
+function loadBootstrapConfig() {
+  return readJson(bootstrapConfigPath()) || {};
+}
+
+function saveBootstrapConfig(config) {
+  writeJson(bootstrapConfigPath(), config);
+}
+
+function resolveConfiguredUserDataDir() {
+  const envOverride = process.env.PDF_READING_USER_DATA_DIR?.trim();
+  if (envOverride) return path.resolve(envOverride);
+  const configuredDir = loadBootstrapConfig().userDataDir;
+  if (typeof configuredDir === "string" && configuredDir.trim()) {
+    return path.resolve(configuredDir);
+  }
+  return null;
+}
+
+const configuredUserDataDir = resolveConfiguredUserDataDir();
+if (configuredUserDataDir) {
+  app.setPath("userData", configuredUserDataDir);
 }
 
 function storageDir() {
@@ -42,17 +82,53 @@ function encodeKey(key) {
   return Buffer.from(key, "utf8").toString("base64url");
 }
 
-function readJson(filePath) {
-  try {
-    return JSON.parse(fs.readFileSync(filePath, "utf8"));
-  } catch {
-    return null;
+function copyDirectoryRecursive(sourceDir, targetDir) {
+  fs.mkdirSync(targetDir, { recursive: true });
+  for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
+    const sourcePath = path.join(sourceDir, entry.name);
+    const targetPath = path.join(targetDir, entry.name);
+    if (entry.isDirectory()) {
+      copyDirectoryRecursive(sourcePath, targetPath);
+      continue;
+    }
+    fs.copyFileSync(sourcePath, targetPath);
   }
 }
 
-function writeJson(filePath, value) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, JSON.stringify(value, null, 2), "utf8");
+function isSameOrNestedPath(targetPath, basePath) {
+  const relativePath = path.relative(basePath, targetPath);
+  return relativePath === "" || (!relativePath.startsWith("..") && !path.isAbsolute(relativePath));
+}
+
+function getCurrentDataDirectory() {
+  return path.resolve(app.getPath("userData"));
+}
+
+function setDataDirectory(targetDir, options = {}) {
+  const nextDir = path.resolve(String(targetDir || "").trim());
+  const currentDir = getCurrentDataDirectory();
+  if (!nextDir) {
+    throw new Error("DATA_DIRECTORY_REQUIRED");
+  }
+  if (nextDir === currentDir) {
+    return { changed: false, path: currentDir, restartRequired: false };
+  }
+  if (isSameOrNestedPath(nextDir, currentDir) || isSameOrNestedPath(currentDir, nextDir)) {
+    throw new Error("DATA_DIRECTORY_NESTED");
+  }
+
+  fs.mkdirSync(nextDir, { recursive: true });
+  if (options.migrate !== false && fs.existsSync(currentDir)) {
+    copyDirectoryRecursive(currentDir, nextDir);
+  }
+
+  saveBootstrapConfig({
+    ...loadBootstrapConfig(),
+    userDataDir: nextDir,
+    updatedAt: new Date().toISOString()
+  });
+
+  return { changed: true, path: nextDir, restartRequired: true };
 }
 
 function documentPath(paperKey) {
@@ -370,6 +446,35 @@ ipcMain.handle("file:save-pdf", async (_event, request) => {
   if (result.canceled || !result.filePath) return { canceled: true };
   fs.writeFileSync(result.filePath, Buffer.from(request.data));
   return { canceled: false, filePath: result.filePath };
+});
+
+ipcMain.handle("app:get-data-directory", async () => ({
+  path: getCurrentDataDirectory(),
+  usingCustom: Boolean(loadBootstrapConfig().userDataDir?.trim())
+}));
+
+ipcMain.handle("app:choose-data-directory", async () => {
+  const result = await dialog.showOpenDialog({
+    title: "选择数据存储位置",
+    properties: ["openDirectory", "createDirectory"]
+  });
+  if (result.canceled || !result.filePaths[0]) return { canceled: true };
+  return { canceled: false, path: path.resolve(result.filePaths[0]) };
+});
+
+ipcMain.handle("app:set-data-directory", async (_event, payload) => {
+  try {
+    const result = setDataDirectory(payload?.path, { migrate: payload?.migrate !== false });
+    return { ok: true, value: result };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+});
+
+ipcMain.handle("app:restart", async () => {
+  app.relaunch();
+  app.exit(0);
+  return { ok: true };
 });
 
 app.whenReady().then(() => {

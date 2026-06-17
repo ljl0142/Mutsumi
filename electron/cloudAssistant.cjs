@@ -52,13 +52,25 @@ async function runCloudAssistant(request, settings = {}) {
   const apiKey = providerApiKey(request.provider, settings);
   if (!apiKey) throw new Error(`ASSISTANT_API_KEY_MISSING:${preset.label}`);
 
+  const targetLanguage = request.targetLanguage === "zh" ? "Simplified Chinese" : request.targetLanguage;
   const system =
     request.mode === "translate"
-      ? `You translate academic writing into clear ${request.targetLanguage === "zh" ? "Simplified Chinese" : request.targetLanguage}. Keep technical terms accurate and preserve equations, citations, and variable names.`
-      : "You help read academic papers. Answer based only on the selected passage. If the passage is insufficient, say what is missing.";
+      ? [
+          `Translate the user's selected academic passage into ${targetLanguage}.`,
+          "Output only the translation.",
+          "Do not add explanations, summaries, headings, alternatives, notes, markdown, or commentary.",
+          "Preserve equations, citations, variable names, references, and paragraph breaks.",
+          "If a term is ambiguous, choose the most likely academic translation without explaining the choice."
+        ].join(" ")
+      : [
+          "You help read academic papers.",
+          "Answer the user's question based only on the selected passage.",
+          "Be concise and direct.",
+          "If the passage is insufficient, say what information is missing."
+        ].join(" ");
   const user =
     request.mode === "translate"
-      ? request.text
+      ? `Passage:\n${request.text}`
       : `Selected passage from page ${request.page}:\n${request.text}\n\nQuestion:\n${request.question?.trim() ?? ""}`;
 
   const response = await fetch(`${preset.baseUrl}/chat/completions`, {

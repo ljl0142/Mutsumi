@@ -27,6 +27,11 @@ function selectScriptPath() {
   return path.join(runtimeRoot(), "pdfium_select.py");
 }
 
+function bundledPdfiumPath() {
+  const executable = process.platform === "win32" ? "pdfium-runtime.exe" : "pdfium-runtime";
+  return path.join(runtimeRoot(), executable);
+}
+
 function ensureDirectory(directory) {
   fs.mkdirSync(directory, { recursive: true });
   return directory;
@@ -74,7 +79,8 @@ function pythonCandidates() {
 
 function runPdfiumProcess(command, args, request, targetScript = scriptPath()) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, [...args, targetScript], {
+    const childArgs = targetScript ? [...args, targetScript] : [...args];
+    const child = spawn(command, childArgs, {
       env: pdfiumEnv(),
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true
@@ -117,9 +123,14 @@ function runPdfiumProcess(command, args, request, targetScript = scriptPath()) {
   });
 }
 
+function runBundledPdfiumProcess(mode, request) {
+  return runPdfiumProcess(bundledPdfiumPath(), [mode], request, null);
+}
+
 async function extractPageTextWithPdfium(request) {
   const script = scriptPath();
-  if (!fs.existsSync(script)) {
+  const bundledRuntime = bundledPdfiumPath();
+  if (!fs.existsSync(script) && !fs.existsSync(bundledRuntime)) {
     throw new Error(`PDFium text runtime was not found: ${script}`);
   }
 
@@ -130,6 +141,10 @@ async function extractPageTextWithPdfium(request) {
     scale: request.scale,
     rotation: request.rotation
   };
+
+  if (fs.existsSync(bundledRuntime)) {
+    return runBundledPdfiumProcess("text", payload);
+  }
 
   if (process.env.PDF_READING_PDFIUM_TEXT_COMMAND) {
     return runPdfiumProcess(process.env.PDF_READING_PDFIUM_TEXT_COMMAND, [], payload);
@@ -149,7 +164,8 @@ async function extractPageTextWithPdfium(request) {
 
 async function renderPageWithPdfium(request) {
   const script = renderScriptPath();
-  if (!fs.existsSync(script)) {
+  const bundledRuntime = bundledPdfiumPath();
+  if (!fs.existsSync(script) && !fs.existsSync(bundledRuntime)) {
     throw new Error(`PDFium render runtime was not found: ${script}`);
   }
 
@@ -161,6 +177,10 @@ async function renderPageWithPdfium(request) {
     rotation: request.rotation,
     annotations: Array.isArray(request.annotations) ? request.annotations : []
   };
+
+  if (fs.existsSync(bundledRuntime)) {
+    return runBundledPdfiumProcess("render", payload);
+  }
 
   let lastError = null;
   for (const [command, args] of pythonCandidates()) {
@@ -176,7 +196,8 @@ async function renderPageWithPdfium(request) {
 
 async function selectTextWithPdfium(request) {
   const script = selectScriptPath();
-  if (!fs.existsSync(script)) {
+  const bundledRuntime = bundledPdfiumPath();
+  if (!fs.existsSync(script) && !fs.existsSync(bundledRuntime)) {
     throw new Error(`PDFium selection runtime was not found: ${script}`);
   }
 
@@ -189,6 +210,10 @@ async function selectTextWithPdfium(request) {
     start: request.start,
     end: request.end
   };
+
+  if (fs.existsSync(bundledRuntime)) {
+    return runBundledPdfiumProcess("select", payload);
+  }
 
   let lastError = null;
   for (const [command, args] of pythonCandidates()) {

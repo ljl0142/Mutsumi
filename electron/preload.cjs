@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require("electron");
+﻿const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("pdfReadingStorage", {
   loadDocument(paperKey) {
@@ -64,5 +64,19 @@ contextBridge.exposeInMainWorld("pdfReadingFile", {
 contextBridge.exposeInMainWorld("pdfReadingApp", {
   ready() {
     ipcRenderer.send("app:renderer-ready");
+  },
+  getDataDirectory() {
+    return ipcRenderer.invoke("app:get-data-directory");
+  },
+  chooseDataDirectory() {
+    return ipcRenderer.invoke("app:choose-data-directory");
+  },
+  async setDataDirectory(payload) {
+    const result = await ipcRenderer.invoke("app:set-data-directory", payload);
+    if (!result?.ok) throw new Error(result?.error || "SET_DATA_DIRECTORY_FAILED");
+    return result.value;
+  },
+  restart() {
+    return ipcRenderer.invoke("app:restart");
   }
 });

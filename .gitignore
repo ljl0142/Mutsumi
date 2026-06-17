@@ -26,6 +26,11 @@ Thumbs.db
 .argos-config/
 .argos-cache/
 .argos-data/
+local-runtime/translator/python/
+local-runtime/translator/argos-data/
+local-runtime/translator/_internal/
+local-runtime/translator/translator.exe
+local-runtime/translator/translator
 pdf_data/
 pdf-reading-data/
 coverage/

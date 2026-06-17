@@ -1,4 +1,4 @@
-:root {
+﻿:root {
   font-family: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   color: #1d2528;
   background: #eef1ec;
@@ -259,11 +259,11 @@ button:disabled {
 }
 
 .right-panel.open {
-  width: min(320px, 27vw);
+  width: min(328px, calc(27vw + 8px));
 }
 
 .left-panel.open {
-  width: min(280px, 24vw);
+  width: min(288px, calc(24vw + 8px));
 }
 
 .left-panel.closed,
@@ -339,12 +339,38 @@ button:disabled {
   min-height: 0;
   overflow-y: auto;
   padding-right: 4px;
-  scrollbar-width: none;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
 }
 
 .thumbnail-list:hover {
-  scrollbar-width: thin;
   scrollbar-color: #a9b8aa transparent;
+}
+
+.thumbnail-list::-webkit-scrollbar,
+.search-results::-webkit-scrollbar,
+.ai-panel::-webkit-scrollbar {
+  width: 6px;
+}
+
+.thumbnail-list::-webkit-scrollbar-track,
+.search-results::-webkit-scrollbar-track,
+.ai-panel::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.thumbnail-list::-webkit-scrollbar-thumb,
+.search-results::-webkit-scrollbar-thumb,
+.ai-panel::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: transparent;
+}
+
+.thumbnail-list:hover::-webkit-scrollbar-thumb,
+.search-results:hover::-webkit-scrollbar-thumb,
+.ai-panel:hover::-webkit-scrollbar-thumb {
+  background: #a9b8aa;
 }
 
 .thumbnail-item {
@@ -423,11 +449,12 @@ button:disabled {
   min-height: 0;
   overflow-y: auto;
   padding-right: 4px;
-  scrollbar-width: none;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
 }
 
 .search-results:hover {
-  scrollbar-width: thin;
   scrollbar-color: #a9b8aa transparent;
 }
 
@@ -541,6 +568,9 @@ button:disabled {
 
 .reader-stage canvas {
   display: block;
+}
+
+.reader-stage canvas:not(.highlight-canvas) {
   background: white;
   box-shadow: 0 18px 45px rgba(36, 47, 43, 0.22);
 }
@@ -718,8 +748,8 @@ button:disabled {
   background: transparent;
 }
 
-.page-layer[data-render-engine="pdfium"][data-pdfium-annotations-ready="true"] .annotation-visual.highlight,
-.page-layer[data-render-engine="pdfium"][data-pdfium-annotations-ready="true"] .annotation-segments.highlight {
+.page-layer[data-render-engine="pdfium"][data-pdfium-annotations-ready="true"] .annotation-visual.highlight.area,
+.page-layer[data-render-engine="pdfium"][data-pdfium-annotations-ready="true"] .annotation-segments.highlight.area {
   display: none;
 }
 
@@ -970,24 +1000,29 @@ textarea {
   min-height: 0;
   overflow-y: auto;
   padding-right: 4px;
-  scrollbar-width: none;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
 }
 
 .right-panel .note-list:hover {
-  scrollbar-width: thin;
   scrollbar-color: #a9b8aa transparent;
 }
 
 .right-panel .note-list::-webkit-scrollbar {
-  width: 0;
+  width: 6px;
 }
 
-.right-panel .note-list:hover::-webkit-scrollbar {
-  width: 6px;
+.right-panel .note-list::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .right-panel .note-list::-webkit-scrollbar-thumb {
   border-radius: 999px;
+  background: transparent;
+}
+
+.right-panel .note-list:hover::-webkit-scrollbar-thumb {
   background: #a9b8aa;
 }
 
@@ -1228,11 +1263,12 @@ textarea {
   min-height: 0;
   overflow-y: auto;
   padding-right: 4px;
-  scrollbar-width: none;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
 }
 
 .ai-panel:hover {
-  scrollbar-width: thin;
   scrollbar-color: #a9b8aa transparent;
 }
 
@@ -1244,6 +1280,21 @@ textarea {
 }
 
 .ai-panel.empty p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.ai-panel-empty-message {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 18px 8px;
+  color: #627068;
+  text-align: center;
+}
+
+.ai-panel-empty-message p {
   margin: 0;
   font-size: 13px;
   line-height: 1.6;
@@ -1404,6 +1455,115 @@ textarea {
   line-height: 1.6;
 }
 
+.ai-history {
+  display: grid;
+  gap: 8px;
+}
+
+.ai-history-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ai-history-header strong {
+  font-size: 13px;
+}
+
+.ai-history-header button,
+.ai-history-actions button,
+.ai-history-delete {
+  min-height: 26px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.ai-history-empty {
+  margin: 0;
+  color: #627068;
+  font-size: 12px;
+}
+
+.ai-history-list {
+  display: grid;
+  gap: 8px;
+}
+
+.ai-history-card {
+  overflow: hidden;
+  border: 1px solid #d7ded2;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.ai-history-summary {
+  display: grid;
+  width: 100%;
+  gap: 4px;
+  border: 0;
+  border-radius: 0;
+  padding: 10px;
+  background: transparent;
+  text-align: left;
+}
+
+.ai-history-summary span {
+  color: #1f3f37;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ai-history-summary small {
+  color: #6b786e;
+  font-size: 11px;
+}
+
+.ai-history-summary p {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: #34423b;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ai-history-detail {
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid #e2e8df;
+  padding: 10px;
+  background: #fbfcf8;
+}
+
+.ai-history-detail strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+.ai-history-detail p,
+.ai-history-detail pre {
+  margin: 0;
+  white-space: pre-wrap;
+  color: #34423b;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.ai-history-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.ai-history-delete {
+  color: #9b4545;
+}
+
 .settings-backdrop {
   position: fixed;
   inset: 0;
@@ -1556,6 +1716,53 @@ textarea {
 
 .api-key-control button {
   min-width: 58px;
+  border-radius: 7px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.settings-path-box {
+  border: 1px solid #d5ded2;
+  border-radius: 7px;
+  padding: 10px 12px;
+  background: #f7faf4;
+  color: #34413b;
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.settings-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #44524b;
+  font-size: 12px;
+}
+
+.settings-check-row input {
+  margin: 0;
+}
+
+.settings-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-inline-hint,
+.settings-message {
+  color: #68766f;
+  font-size: 12px;
+}
+
+.settings-message {
+  color: #27594c;
+}
+
+.settings-action-row button {
+  min-height: 34px;
   border-radius: 7px;
   padding: 0 12px;
   font-size: 12px;
@@ -1756,3 +1963,5 @@ textarea {
     display: none;
   }
 }
+
+

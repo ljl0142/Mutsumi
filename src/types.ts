@@ -17,6 +17,7 @@ export type ReadingState = {
 };
 
 export type AnnotationStyle = "highlight" | "underline";
+export type AnnotationKind = "area" | "text";
 
 export type ToolMode = "annotate" | "select";
 
@@ -27,6 +28,12 @@ export type AnnotationRect = {
   height: number;
 };
 
+export type TextAnnotationRange = {
+  start: number;
+  end: number;
+  text?: string;
+};
+
 export type PaperAnnotation = {
   id: string;
   paperKey: string;
@@ -35,6 +42,8 @@ export type PaperAnnotation = {
   rects?: AnnotationRect[];
   color: string;
   style: AnnotationStyle;
+  kind: AnnotationKind;
+  textRange?: TextAnnotationRange;
   hasNote: boolean;
   note: string;
   createdAt: string;
@@ -70,11 +79,25 @@ export type AssistantSettings = {
   targetLanguage: string;
 };
 
+export type AssistantHistoryItem = {
+  id: string;
+  mode: "translate" | "ask";
+  page: number;
+  text: string;
+  question?: string;
+  result: string;
+  provider: "local" | "cloud";
+  cloudProvider?: CloudProvider;
+  source: "free" | "personal" | "local";
+  createdAt: string;
+};
+
 export type DocumentSaveData = {
   version: number;
   paperKey: string;
   annotations: PaperAnnotation[];
   sheetNotes: PaperSheetNote[];
+  assistantHistory?: AssistantHistoryItem[];
   reading?: Pick<ReadingState, "currentPage" | "scale" | "rotation" | "spreadMode" | "flowMode">;
   updatedAt: string;
 };
