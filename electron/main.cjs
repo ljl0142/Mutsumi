@@ -1,4 +1,4 @@
-﻿const fs = require("node:fs");
+const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
@@ -8,7 +8,7 @@ const { getFreeQuota, runFreeAssistant } = require("./freeAssistant.cjs");
 
 const isDev = process.env.NODE_ENV === "development" || process.env.ELECTRON_START_URL;
 const devUrl = process.env.ELECTRON_START_URL || "http://127.0.0.1:5173";
-const freeServiceUrl = process.env.MUTSUMI_SERVICE_URL || (isDev ? "http://127.0.0.1:8787" : "");
+let freeServiceUrl = "";
 const splashByWebContentsId = new Map();
 let localTranslatorModule = null;
 let ocrTextModule = null;
@@ -31,6 +31,27 @@ function readJson(filePath) {
     return null;
   }
 }
+
+function readBundledServiceConfig() {
+  const candidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, "service-config.json") : "",
+    path.join(__dirname, "service-config.json"),
+    path.join(__dirname, "..", "service-config.json")
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    const config = readJson(candidate);
+    const serviceUrl = config?.serviceUrl;
+    if (typeof serviceUrl === "string" && serviceUrl.trim()) return serviceUrl.trim();
+  }
+  return "";
+}
+
+function resolveFreeServiceUrl() {
+  return process.env.MUTSUMI_SERVICE_URL?.trim() || readBundledServiceConfig() || (isDev ? "http://127.0.0.1:8787" : "");
+}
+
+freeServiceUrl = resolveFreeServiceUrl();
 
 function writeJson(filePath, value) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -100,6 +121,22 @@ function isSameOrNestedPath(targetPath, basePath) {
   return relativePath === "" || (!relativePath.startsWith("..") && !path.isAbsolute(relativePath));
 }
 
+function installDirectoryCandidates() {
+  if (isDev) return [];
+  return [
+    path.dirname(process.execPath),
+    process.resourcesPath,
+    path.join(process.resourcesPath || "", "app.asar"),
+    path.join(process.resourcesPath || "", "app")
+  ]
+    .filter(Boolean)
+    .map((candidate) => path.resolve(candidate));
+}
+
+function isInsideInstallDirectory(targetPath) {
+  return installDirectoryCandidates().some((candidate) => isSameOrNestedPath(targetPath, candidate));
+}
+
 function getCurrentDataDirectory() {
   return path.resolve(app.getPath("userData"));
 }
@@ -115,6 +152,9 @@ function setDataDirectory(targetDir, options = {}) {
   }
   if (isSameOrNestedPath(nextDir, currentDir) || isSameOrNestedPath(currentDir, nextDir)) {
     throw new Error("DATA_DIRECTORY_NESTED");
+  }
+  if (isInsideInstallDirectory(nextDir)) {
+    throw new Error("DATA_DIRECTORY_INSTALL_DIR");
   }
 
   fs.mkdirSync(nextDir, { recursive: true });

@@ -1,4 +1,4 @@
-﻿import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createContext, useContext } from "react";
 import type { CSSProperties, ReactNode, TextareaHTMLAttributes } from "react";
 import {
@@ -145,7 +145,15 @@ const englishTranslations: Record<string, string> = {
   delete: "Delete",
   changeColor: "Change color",
   openNoteSheet: "Open note sheet",
+  manageNoteSheets: "Manage note sheets",
   currentPageSheets: "Note sheets on current page",
+  allNoteSheets: "All note sheets",
+  noteSheetManager: "Note sheet manager",
+  noteSheetManagerDescription: "Browse and edit all note sheets in this document",
+  noteSheetDetail: "Note sheet detail",
+  noNoteSheets: "No note sheets yet",
+  jumpToNoteSheet: "Jump to page",
+  noteSheetUpdated: "Updated {time}",
   collapseNoteSheet: "Collapse note sheet",
   emptyNoteSheet: "No note sheet yet. Click Add to record derivations, code, or formulas.",
   resizeNoteSheet: "Drag to resize the note sheet",
@@ -239,7 +247,9 @@ const chineseTranslations: Record<string, string> = {
   openPdfDescription: "支持拖拽到窗口，也可以从本地选择文件。文件只在本地处理。", choosePdf: "选择 PDF", loading: "正在加载...",
   linkedNote: "对应右侧第 {index} 条注释", annotationWithoutNote: "未添加注释的标注", addNote: "添加注释",
   addOrOpenNote: "添加或打开注释", note: "注释", deleteAnnotation: "删除标注", delete: "删除", changeColor: "更改颜色",
-  openNoteSheet: "打开笔记纸", currentPageSheets: "当前页笔记纸", collapseNoteSheet: "收起笔记纸",
+  openNoteSheet: "打开笔记纸", manageNoteSheets: "管理笔记纸", currentPageSheets: "当前页笔记纸", allNoteSheets: "全部笔记纸",
+  noteSheetManager: "笔记纸管理", noteSheetManagerDescription: "查看和编辑当前文档中的所有笔记纸", noteSheetDetail: "笔记纸详情",
+  noNoteSheets: "还没有笔记纸", jumpToNoteSheet: "跳转到页面", noteSheetUpdated: "更新于 {time}", collapseNoteSheet: "收起笔记纸",
   emptyNoteSheet: "还没有笔记纸。点击添加，记录推导、代码或公式。", resizeNoteSheet: "拖拽调整笔记纸高度",
   deleteNoteSheet: "删除笔记纸", copy: "复制", translate: "翻译", ask: "提问", localPreferences: "本机偏好与模型配置",
   closeSettings: "关闭设置", theme: "主题", defaultThemeOnly: "当前仅支持默认主题", defaultTheme: "默认", language: "语言",
@@ -1542,13 +1552,6 @@ function pageRenderCacheKey(pageNumber: number, scale: number, rotation: number,
   return `${pageNumber}:${scale}:${rotation}:${Math.round(pixelRatio * 100)}`;
 }
 
-function pageAnnotationRenderKey(annotations: PaperAnnotation[]) {
-  return annotations
-    .filter((annotation) => annotation.style === "highlight")
-    .map((annotation) => `${annotation.id}:${annotation.color}:${annotation.updatedAt}`)
-    .join("|");
-}
-
 function isPdfiumRenderEnabled() {
   return Boolean(window.pdfReadingRender);
 }
@@ -1614,31 +1617,61 @@ function applyCanvasHighlights(
   cssSize: { width: number; height: number },
   pixelRatio: number,
   annotations: PaperAnnotation[],
-  textModel?: TextPageModel | null
+  textModel?: TextPageModel | null,
+  backgroundCanvas?: HTMLCanvasElement | null
 ) {
   const highlightAnnotations = annotations.filter((annotation) => annotation.style === "highlight");
   if (!highlightAnnotations.length) return;
 
-  context.save();
-  context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-  context.globalCompositeOperation = "multiply";
+  const canvas = context.canvas;
+  const overlayData = context.createImageData(canvas.width, canvas.height);
+  const output = overlayData.data;
+  const backgroundContext = backgroundCanvas?.getContext("2d") ?? null;
+  const backgroundData =
+    backgroundContext && backgroundCanvas?.width === canvas.width && backgroundCanvas?.height === canvas.height
+      ? backgroundContext.getImageData(0, 0, canvas.width, canvas.height).data
+      : null;
 
   highlightAnnotations.forEach((annotation) => {
     const [red, green, blue] = hexToRgb(highlightDisplayColor(annotation.color));
-    const alpha = annotation.kind === "text" ? 0.48 : 0.58;
-    context.fillStyle = `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+    const alpha = annotation.kind === "text" ? 0.66 : 0.72;
 
     resolvedAnnotationRects(annotation, textModel ?? null, cssSize).forEach((rect) => {
-      const left = rect.x * cssSize.width;
-      const top = rect.y * cssSize.height;
-      const width = rect.width * cssSize.width;
-      const height = rect.height * cssSize.height;
-      if (width <= 0 || height <= 0) return;
-      context.fillRect(left, top, width, height);
+      const left = Math.max(0, Math.floor(rect.x * cssSize.width * pixelRatio));
+      const top = Math.max(0, Math.floor(rect.y * cssSize.height * pixelRatio));
+      const right = Math.min(canvas.width, Math.ceil((rect.x + rect.width) * cssSize.width * pixelRatio));
+      const bottom = Math.min(canvas.height, Math.ceil((rect.y + rect.height) * cssSize.height * pixelRatio));
+
+      for (let y = top; y < bottom; y += 1) {
+        for (let x = left; x < right; x += 1) {
+          const index = (y * canvas.width + x) * 4;
+          const coverage = backgroundData
+            ? highlightBackgroundCoverage(backgroundData[index], backgroundData[index + 1], backgroundData[index + 2])
+            : 1;
+          if (coverage <= 0) continue;
+
+          const nextAlpha = Math.round(255 * alpha * coverage);
+          if (nextAlpha <= output[index + 3]) continue;
+          output[index] = red;
+          output[index + 1] = green;
+          output[index + 2] = blue;
+          output[index + 3] = nextAlpha;
+        }
+      }
     });
   });
 
-  context.restore();
+  context.putImageData(overlayData, 0, 0);
+}
+
+function highlightBackgroundCoverage(red: number, green: number, blue: number) {
+  const luma = red * 0.299 + green * 0.587 + blue * 0.114;
+  const chroma = Math.max(red, green, blue) - Math.min(red, green, blue);
+
+  if (luma >= 244) return 1;
+  if (luma >= 220) return 0.72 + ((luma - 220) / 24) * 0.28;
+  if (luma >= 188 && chroma <= 52) return ((luma - 188) / 32) * 0.58;
+  return 0;
 }
 
 function buildHighlightExclusionRects(
@@ -1757,6 +1790,7 @@ export function App() {
   const [isSearchIndexing, setIsSearchIndexing] = useState(false);
   const [viewPanelOpen, setViewPanelOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sheetManagerOpen, setSheetManagerOpen] = useState(false);
   const [appLanguage, setAppLanguage] = useState<AppLanguage>(loadAppLanguage);
   const t = useCallback((key: string, params?: TranslationParams) => translate(appLanguage, key, params), [appLanguage]);
   const [tool, setTool] = useState<AnnotationTool>(defaultTool);
@@ -2453,6 +2487,14 @@ export function App() {
     });
   };
 
+  const openSheetNoteFromManager = (sheet: PaperSheetNote) => {
+    goToPage(sheet.page);
+    setActivePage(sheet.page);
+    setActiveSheetId(sheet.id);
+    setSheetTrayOpen(true);
+    setSheetManagerOpen(false);
+  };
+
   const exportPdf = async () => {
     const file = currentFileRef.current;
     if (!file) return;
@@ -2596,9 +2638,11 @@ export function App() {
               </div>
             )}
           </div>
+          <button title={t("manageNoteSheets")} disabled={!pdf} onClick={() => setSheetManagerOpen(true)}>
+            <NotebookPen size={18} />
+          </button>
         </div>
-
-        <div className="annotation-toolbar" aria-label={t("annotationToolbar")}>
+<div className="annotation-toolbar" aria-label={t("annotationToolbar")}>
           {toolColors.map((color) => (
             <button
               className={`swatch ${tool.color === color ? "active" : ""}`}
@@ -2867,6 +2911,17 @@ export function App() {
           )}
         </aside>
       </section>
+      {sheetManagerOpen && (
+        <SheetManagerDialog
+          activeSheetId={activeSheetId}
+          sheets={sheetNotes}
+          onClose={() => setSheetManagerOpen(false)}
+          onJump={openSheetNoteFromManager}
+          onRemove={removeSheetNote}
+          onSelect={setActiveSheetId}
+          onUpdate={updateSheetNote}
+        />
+      )}
       {settingsOpen && (
         <SettingsDialog
           freeQuota={freeQuota}
@@ -3320,7 +3375,6 @@ function PdfPageView({
   const [colorPanelOpen, setColorPanelOpen] = useState(false);
   const [textModel, setTextModel] = useState<TextPageModel | null>(null);
   const [renderEngine, setRenderEngine] = useState<"pdfium" | "pdfjs" | "pdfjs-fallback" | "pending">("pending");
-  const [renderedAnnotationKey, setRenderedAnnotationKey] = useState("");
   const [textSelectionDraft, setTextSelectionDraft] = useState<{ start: number; end: number } | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const textDragStartRef = useRef<number | null>(null);
@@ -3332,7 +3386,6 @@ function PdfPageView({
   const scaleRef = useRef(reading.scale);
   const rotationRef = useRef(reading.rotation);
   const usePdfiumRender = Boolean(pdfData && isPdfiumRenderEnabled());
-  const annotationRenderKey = pageAnnotationRenderKey(annotations);
 
   useEffect(() => {
     setColorPanelOpen(false);
@@ -3394,7 +3447,6 @@ function PdfPageView({
         if (cachedEngine && Number.isFinite(cachedWidth) && Number.isFinite(cachedHeight) && cachedWidth > 0) {
           canvas.dataset.renderEngine = cachedEngine;
           setRenderEngine(cachedEngine);
-          setRenderedAnnotationKey(cachedEngine === "pdfium" ? annotationRenderKey : "");
         }
       }
     }
@@ -3463,7 +3515,6 @@ function PdfPageView({
         onPageSize(pageNumber, { width: cssWidth, height: cssHeight });
         canvas.dataset.renderEngine = "pdfium";
         setRenderEngine("pdfium");
-        setRenderedAnnotationKey(annotationRenderKey);
         logRenderEngine(pageNumber, "pdfium");
 
         nextCanvas.dataset.renderEngine = "pdfium";
@@ -3483,7 +3534,6 @@ function PdfPageView({
             if (handled || isCancelled) return;
             canvas.dataset.renderEngine = "pdfjs-fallback";
             setRenderEngine("pdfjs-fallback");
-            setRenderedAnnotationKey("");
             logRenderEngine(pageNumber, "pdfjs-fallback");
             renderWithPdfJs();
           })
@@ -3491,7 +3541,6 @@ function PdfPageView({
             if (!isCancelled) {
               canvas.dataset.renderEngine = "pdfjs-fallback";
               setRenderEngine("pdfjs-fallback");
-              setRenderedAnnotationKey("");
               logRenderEngine(pageNumber, "pdfjs-fallback");
               renderWithPdfJs();
             }
@@ -3509,7 +3558,6 @@ function PdfPageView({
         onPageSize(pageNumber, { width: viewport.width, height: viewport.height });
         canvas.dataset.renderEngine = usePdfiumRender ? "pdfjs-fallback" : "pdfjs";
         setRenderEngine(usePdfiumRender ? "pdfjs-fallback" : "pdfjs");
-        setRenderedAnnotationKey("");
         logRenderEngine(pageNumber, usePdfiumRender ? "pdfjs-fallback" : "pdfjs");
         renderTask = page.render({ canvasContext: renderContext, viewport });
         renderTask.promise
@@ -3624,27 +3672,25 @@ function PdfPageView({
       renderTask?.cancel();
       textLayer?.cancel();
     };
-  }, [annotationRenderKey, canvasPixelRatio, pageCanvasCache, pdf, pdfData, pageNumber, reading.flowMode, reading.rotation, reading.scale]);
+  }, [canvasPixelRatio, pageCanvasCache, pdf, pdfData, pageNumber, reading.flowMode, reading.rotation, reading.scale]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const overlayCanvas = highlightCanvasRef.current;
-    const baseCanvas = canvasRef.current;
-    if (!overlayCanvas || !baseCanvas || !pageSize.width || !pageSize.height) return;
+    if (!overlayCanvas || !pageSize.width || !pageSize.height) return;
 
-    overlayCanvas.width = baseCanvas.width;
-    overlayCanvas.height = baseCanvas.height;
-    overlayCanvas.style.width = baseCanvas.style.width;
-    overlayCanvas.style.height = baseCanvas.style.height;
+    const overlayPixelRatio = canvasPixelRatio;
+    overlayCanvas.width = Math.max(1, Math.floor(pageSize.width * overlayPixelRatio));
+    overlayCanvas.height = Math.max(1, Math.floor(pageSize.height * overlayPixelRatio));
+    overlayCanvas.style.width = `${pageSize.width}px`;
+    overlayCanvas.style.height = `${pageSize.height}px`;
 
     const overlayContext = overlayCanvas.getContext("2d");
     if (!overlayContext) return;
 
     overlayContext.setTransform(1, 0, 0, 1, 0, 0);
     overlayContext.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
-
-    const overlayPixelRatio = pageSize.width > 0 ? overlayCanvas.width / pageSize.width : canvasPixelRatio;
-    applyCanvasHighlights(overlayContext, pageSize, overlayPixelRatio, annotations, textModel);
-  }, [annotationRenderKey, canvasPixelRatio, pageSize.height, pageSize.width, renderEngine, textModel, annotations]);
+    applyCanvasHighlights(overlayContext, pageSize, overlayPixelRatio, annotations, textModel, canvasRef.current);
+  }, [annotations, canvasPixelRatio, pageSize.height, pageSize.width, renderEngine, textModel]);
 
   useEffect(() => () => {
     if (textSelectionFrameRef.current !== null) cancelAnimationFrame(textSelectionFrameRef.current);
@@ -3686,7 +3732,6 @@ function PdfPageView({
       className="page-layer"
       data-page-number={pageNumber}
       data-render-engine={renderEngine}
-      data-pdfium-annotations-ready={renderEngine === "pdfium" && renderedAnnotationKey === annotationRenderKey ? "true" : "false"}
       style={{ width: pageSize.width, height: pageSize.height, "--text-hit-slop": `${Math.min(0.02 + reading.scale * 0.018, 0.065)}em` } as CSSProperties}
       onPointerDown={(event) => {
         if (!pageSize.width || event.button !== 0) return;
@@ -3951,6 +3996,148 @@ function AnnotationVisual({
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+function SheetManagerDialog({
+  activeSheetId,
+  sheets,
+  onClose,
+  onJump,
+  onRemove,
+  onSelect,
+  onUpdate
+}: {
+  activeSheetId: string | null;
+  sheets: PaperSheetNote[];
+  onClose: () => void;
+  onJump: (sheet: PaperSheetNote) => void;
+  onRemove: (id: string) => void;
+  onSelect: (id: string) => void;
+  onUpdate: (id: string, patch: Partial<Pick<PaperSheetNote, "title" | "content" | "height">>) => void;
+}) {
+  const t = useUiText();
+  const orderedSheets = useMemo(
+    () => [...sheets].sort((a, b) => a.page - b.page || Date.parse(a.createdAt) - Date.parse(b.createdAt)),
+    [sheets]
+  );
+  const [selectedId, setSelectedId] = useState<string | null>(activeSheetId ?? orderedSheets[0]?.id ?? null);
+
+  useEffect(() => {
+    if (!orderedSheets.length) {
+      setSelectedId(null);
+      return;
+    }
+    if (!selectedId || !orderedSheets.some((sheet) => sheet.id === selectedId)) {
+      setSelectedId(activeSheetId && orderedSheets.some((sheet) => sheet.id === activeSheetId) ? activeSheetId : orderedSheets[0].id);
+    }
+  }, [activeSheetId, orderedSheets, selectedId]);
+
+  const selectedSheet = orderedSheets.find((sheet) => sheet.id === selectedId) ?? null;
+
+  const formatUpdatedAt = (value: string) => {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    return new Intl.DateTimeFormat(undefined, {
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit"
+    }).format(date);
+  };
+
+  const handleSelect = (id: string) => {
+    setSelectedId(id);
+    onSelect(id);
+  };
+
+  const handleRemove = (id: string) => {
+    const index = orderedSheets.findIndex((sheet) => sheet.id === id);
+    const nextSheet = orderedSheets[index + 1] ?? orderedSheets[index - 1] ?? null;
+    setSelectedId(nextSheet?.id ?? null);
+    onRemove(id);
+  };
+
+  return (
+    <div className="settings-backdrop" onMouseDown={(event) => {
+      if (event.target === event.currentTarget) onClose();
+    }}>
+      <section className="sheet-manager-dialog" onMouseDown={(event) => event.stopPropagation()}>
+        <header className="settings-dialog-header">
+          <div>
+            <h2>{t("noteSheetManager")}</h2>
+            <p>{t("noteSheetManagerDescription")}</p>
+          </div>
+          <button title={t("closeSettings")} onClick={onClose}>
+            <X size={17} />
+          </button>
+        </header>
+        <div className="sheet-manager-body">
+          <aside className="sheet-manager-list">
+            <div className="sheet-manager-list-title">
+              <strong>{t("allNoteSheets")}</strong>
+              <span>{t("itemCount", { count: orderedSheets.length })}</span>
+            </div>
+            {orderedSheets.length === 0 ? (
+              <div className="sheet-manager-empty">
+                <NotebookPen size={22} />
+                <p>{t("noNoteSheets")}</p>
+              </div>
+            ) : (
+              <div className="sheet-manager-items">
+                {orderedSheets.map((sheet) => (
+                  <button
+                    className={sheet.id === selectedId ? "active" : ""}
+                    key={sheet.id}
+                    onClick={() => handleSelect(sheet.id)}
+                  >
+                    <span>{t("page", { page: sheet.page })}</span>
+                    <strong>{sheet.title || t("noteSheetTitle", { page: sheet.page, index: 1 })}</strong>
+                    <small>{t("noteSheetUpdated", { time: formatUpdatedAt(sheet.updatedAt) })}</small>
+                  </button>
+                ))}
+              </div>
+            )}
+          </aside>
+          <section className="sheet-manager-detail">
+            {selectedSheet ? (
+              <>
+                <div className="sheet-manager-detail-header">
+                  <div>
+                    <span>{t("page", { page: selectedSheet.page })}</span>
+                    <h3>{t("noteSheetDetail")}</h3>
+                  </div>
+                  <div className="sheet-manager-actions">
+                    <button onClick={() => onJump(selectedSheet)}>{t("jumpToNoteSheet")}</button>
+                    <button className="danger" onClick={() => handleRemove(selectedSheet.id)}>
+                      <Trash2 size={14} />
+                      {t("delete")}
+                    </button>
+                  </div>
+                </div>
+                <input
+                  className="sheet-manager-title-input"
+                  value={selectedSheet.title}
+                  onChange={(event) => onUpdate(selectedSheet.id, { title: event.target.value })}
+                />
+                <textarea
+                  className="sheet-manager-content-input"
+                  value={selectedSheet.content}
+                  onChange={(event) => onUpdate(selectedSheet.id, { content: event.target.value })}
+                  spellCheck={false}
+                />
+                <div className="sheet-manager-preview">{renderRichNote(selectedSheet.content)}</div>
+              </>
+            ) : (
+              <div className="sheet-manager-empty detail">
+                <NotebookPen size={24} />
+                <p>{t("noNoteSheets")}</p>
+              </div>
+            )}
+          </section>
+        </div>
+      </section>
     </div>
   );
 }
@@ -4780,13 +4967,9 @@ function annotationRects(annotation: PaperAnnotation) {
 
 function resolvedAnnotationRects(
   annotation: PaperAnnotation,
-  textModel: TextPageModel | null,
-  pageSize: { width: number; height: number }
+  _textModel: TextPageModel | null,
+  _pageSize: { width: number; height: number }
 ) {
-  if (annotation.kind === "text" && annotation.textRange) {
-    const selection = buildTextSelectionGeometry(textModel, annotation.textRange.start, annotation.textRange.end, pageSize);
-    if (selection?.rects?.length) return expandAnnotationRects(selection.rects);
-  }
   return annotationRects(annotation);
 }
 
@@ -4812,11 +4995,11 @@ function textSelectionRectToStyle(rect: AnnotationRect, pageSize: { width: numbe
 
 function highlightDisplayColor(color: string) {
   const colorMap: Record<string, string> = {
-    "#f8d85a": "#f6d454",
-    "#9be7c0": "#94e6be",
-    "#8ec5ff": "#9fd1ff",
-    "#ffb1c8": "#ffc2d4",
-    "#c8b6ff": "#dacdff"
+    "#f8d85a": "#f8d85a",
+    "#9be7c0": "#9be7c0",
+    "#8ec5ff": "#8ec5ff",
+    "#ffb1c8": "#ffb1c8",
+    "#c8b6ff": "#c8b6ff"
   };
   return colorMap[color] ?? color;
 }
@@ -4854,6 +5037,15 @@ function segmentStyleForRect(
 function segmentStyle(annotation: PaperAnnotation, rect: AnnotationRect, pageSize: { width: number; height: number }) {
   return segmentStyleForRect(annotation.rect, annotation.color, rect, pageSize);
 }
+
+
+
+
+
+
+
+
+
 
 
 

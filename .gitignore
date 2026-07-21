@@ -38,3 +38,5 @@ server/data/
 
 *.log
 *.tsbuildinfo
+
+electron/service-config.json
