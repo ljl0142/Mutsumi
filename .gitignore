@@ -40,3 +40,4 @@ server/data/
 *.tsbuildinfo
 
 electron/service-config.json
+/service-config.json
