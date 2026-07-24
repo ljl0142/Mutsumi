@@ -59,6 +59,29 @@ const initialReadingState: ReadingState = {
   flowMode: "paged"
 };
 
+const viewPreferencesStorageKey = "mutsumi:view-preferences";
+
+type ViewPreferences = Pick<ReadingState, "spreadMode" | "flowMode">;
+
+function loadViewPreferences(): ViewPreferences {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(viewPreferencesStorageKey) ?? "null") as Partial<ViewPreferences> | null;
+    return {
+      spreadMode: saved?.spreadMode === "double" ? "double" : "single",
+      flowMode: saved?.flowMode === "scroll" ? "scroll" : "paged"
+    };
+  } catch {
+    return {
+      spreadMode: initialReadingState.spreadMode,
+      flowMode: initialReadingState.flowMode
+    };
+  }
+}
+
+function saveViewPreferences(preferences: ViewPreferences) {
+  window.localStorage.setItem(viewPreferencesStorageKey, JSON.stringify(preferences));
+}
+
 const defaultTool: AnnotationTool = {
   color: "#f8d85a",
   style: "highlight",
@@ -323,6 +346,7 @@ type TextCharBox = {
   y: number;
   width: number;
   height: number;
+  sourceIndex?: number;
 };
 
 type TextRun = {
@@ -699,11 +723,14 @@ function buildTextPageModel(
 }
 
 function isTextPageModel(value: unknown): value is TextPageModel {
+  return isStructuredTextPageModel(value) && isReadableTextModel(value.text);
+}
+
+function isStructuredTextPageModel(value: unknown): value is TextPageModel {
   if (typeof value !== "object" || value === null) return false;
   const model = value as Partial<TextPageModel>;
   return (
     typeof model.text === "string" &&
-    isReadableTextModel(model.text) &&
     Array.isArray(model.chars) &&
     model.chars.length > 0 &&
     Array.isArray(model.lines) &&
@@ -782,6 +809,8 @@ function scaleTextPageModel(model: TextPageModel, factor: number): TextPageModel
 function isReadableTextModel(text: string) {
   const compact = text.replace(/\s+/g, "");
   if (compact.length < 16) return false;
+  if (hasSeverelyCorruptText(text)) return false;
+
   const letters = compact.match(/[A-Za-z]/g)?.length ?? 0;
   if (letters / compact.length < 0.55) return true;
 
@@ -790,15 +819,38 @@ function isReadableTextModel(text: string) {
   return words.length >= Math.max(4, singleLetters * 0.35);
 }
 
-function isCompatibleTextModel(candidate: TextPageModel, reference: TextPageModel) {
-  const referenceWords = getComparableWords(reference.text);
-  const candidateWords = getComparableWords(candidate.text);
-  if (referenceWords.length < 20 || candidateWords.length < 20) return true;
+function hasSeverelyCorruptText(text: string) {
+  const compact = text.replace(/\s+/g, "");
+  if (!compact) return true;
 
-  const referenceSet = new Set(referenceWords.slice(0, 360));
-  const candidateSet = new Set(candidateWords.slice(0, 360));
-  const overlap = Array.from(candidateSet).filter((word) => referenceSet.has(word)).length;
-  return overlap / Math.min(referenceSet.size, candidateSet.size) >= 0.28;
+  let cjkCount = 0;
+  let replacementCount = 0;
+  let controlCount = 0;
+  let suspiciousLatinCount = 0;
+
+  for (const char of compact) {
+    const code = char.codePointAt(0) ?? 0;
+    if ((code >= 0x4e00 && code <= 0x9fff) || (code >= 0x3400 && code <= 0x4dbf)) cjkCount += 1;
+    if (code === 0xfffd) replacementCount += 1;
+    if ((code >= 0x0000 && code <= 0x0008) || code === 0x000b || code === 0x000c || (code >= 0x000e && code <= 0x001f)) controlCount += 1;
+    if (isSuspiciousLatinMojibakeCode(code)) suspiciousLatinCount += 1;
+  }
+
+  const length = compact.length;
+  const cjkRatio = cjkCount / length;
+  const hardBadRatio = (replacementCount + controlCount) / length;
+  const suspiciousLatinRatio = suspiciousLatinCount / length;
+
+  if (hardBadRatio > 0.015) return true;
+  if (cjkRatio < 0.02 && suspiciousLatinRatio > 0.08 && suspiciousLatinCount >= 6) return true;
+  return false;
+}
+
+function isSuspiciousLatinMojibakeCode(code: number) {
+  if (code < 0x80 || code > 0x024f) return false;
+  // Keep common symbols that often appear correctly in math-heavy papers.
+  if ([0x00a0, 0x00b0, 0x00b1, 0x00b7, 0x00d7, 0x00f7].includes(code)) return false;
+  return true;
 }
 
 function isSpatiallyReliableTextModel(candidate: TextPageModel, reference: TextPageModel) {
@@ -924,17 +976,7 @@ function shouldTryOcrFallback(model: TextPageModel) {
   const compact = model.text.replace(/\s+/g, "");
   if (compact.length < 24) return true;
   if (!model.words.length) return true;
-
-  const replacementCount = (model.text.match(/\uFFFD/g) ?? []).length;
-  const controlCount = (model.text.match(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g) ?? []).length;
-  const badRatio = (replacementCount + controlCount) / Math.max(model.text.length, 1);
-  return badRatio > 0.02;
-}
-
-function getComparableWords(text: string) {
-  return text
-    .toLowerCase()
-    .match(/[a-z]{3,}/g) ?? [];
+  return hasSeverelyCorruptText(model.text);
 }
 
 function buildTextWords(text: string, chars: TextCharBox[]) {
@@ -1380,7 +1422,7 @@ function buildTextSelectionGeometry(
     };
   });
   const rects = tightenNormalizedSelectionRects(rawRects, pageSize);
-  const selectedText = model.text.slice(start, end).replace(/\s+\n/g, "\n").trim();
+  const selectedText = buildSelectionTextFromModel(model, start, end);
   if (!selectedText || !rects.length) return null;
   return {
     text: selectedText,
@@ -1410,6 +1452,36 @@ function buildCustomTextSelection(
     }
   };
 }
+
+function buildSelectionTextFromModel(model: TextPageModel, start: number, end: number) {
+  if (model.source !== "pdfium") return normalizeCopiedTextLineBreaks(model.text.slice(start, end).replace(/\s+\n/g, "\n"));
+
+  const selectedChars = model.chars
+    .filter((char) => char.index >= start && char.index < end && char.char.trim())
+    .sort((left, right) => left.line - right.line || left.index - right.index);
+  if (!selectedChars.length) return "";
+
+  const lines = Array.from(new Set(selectedChars.map((char) => char.line)))
+    .sort((left, right) => left - right)
+    .map((line) => {
+      const lineChars = selectedChars.filter((char) => char.line === line);
+      const lineInfo = model.lines.find((item) => item.line === line);
+      const lineStart = Math.max(lineInfo?.start ?? 0, Math.min(...lineChars.map((char) => char.index)));
+      const lineEnd = Math.min(lineInfo?.end ?? model.text.length, Math.max(...lineChars.map((char) => char.index + 1)));
+      return model.text.slice(lineStart, lineEnd).replace(/[ \t]+/g, " ").trim();
+    })
+    .filter(Boolean);
+
+  return normalizeCopiedTextLineBreaks(lines.join("\n"));
+}
+
+function normalizeCopiedTextLineBreaks(text: string) {
+  return text
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n[ \t]+/g, "\n")
+    .trim();
+}
+
 
 function boundingAnnotationRect(rects: AnnotationRect[]): AnnotationRect {
   const left = Math.min(...rects.map((rect) => rect.x));
@@ -1774,7 +1846,7 @@ export function App() {
   const [pdfData, setPdfData] = useState<ArrayBuffer | null>(null);
   const [paperKey, setPaperKey] = useState<string | null>(null);
   const [pdf, setPdf] = useState<PdfDocument | null>(null);
-  const [reading, setReading] = useState<ReadingState>(initialReadingState);
+  const [reading, setReading] = useState<ReadingState>(() => ({ ...initialReadingState, ...loadViewPreferences() }));
   const [activePage, setActivePage] = useState(1);
   const [pageDraft, setPageDraft] = useState("1");
   const [pageSizes, setPageSizes] = useState<PageSizeMap>({});
@@ -1803,7 +1875,6 @@ export function App() {
   const [assistantDraft, setAssistantDraft] = useState<AssistantDraft | null>(null);
   const [assistantSettings, setAssistantSettings] = useState<AssistantSettings>(() => storage.loadAssistantSettings());
   const [freeQuota, setFreeQuota] = useState<FreeQuota | null>(null);
-  const [savedReading, setSavedReading] = useState<DocumentSaveData["reading"] | null>(null);
   const [activeAnnotationId, setActiveAnnotationId] = useState<string | null>(null);
   const [pendingAnnotationId, setPendingAnnotationId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1954,12 +2025,11 @@ export function App() {
     );
     setSheetNotes(savedDocument.sheetNotes);
     setAssistantHistory(savedDocument.assistantHistory ?? []);
-    setSavedReading(savedDocument.reading ?? null);
     setActiveSheetId(null);
     setSheetTrayOpen(false);
     setActiveAnnotationId(null);
     setPendingAnnotationId(null);
-    setReading(initialReadingState);
+    setReading((state) => ({ ...initialReadingState, spreadMode: state.spreadMode, flowMode: state.flowMode }));
 
     setPaper((previous) => {
       if (previous) URL.revokeObjectURL(previous.objectUrl);
@@ -1993,15 +2063,14 @@ export function App() {
         }
         setPdf(document);
         setReading((state) => {
-          const restored = savedReading;
           return {
             ...state,
             currentPage: 1,
             pageCount: document.numPages,
             scale: state.scale,
             rotation: state.rotation,
-            spreadMode: restored?.spreadMode ?? state.spreadMode,
-            flowMode: restored?.flowMode ?? state.flowMode
+            spreadMode: state.spreadMode,
+            flowMode: state.flowMode
           };
         });
         setActivePage(1);
@@ -2017,7 +2086,7 @@ export function App() {
       isCancelled = true;
       loadingTask.destroy();
     };
-  }, [paper, savedReading]);
+  }, [paper, t]);
 
   useEffect(() => {
     if (!pdf) return;
@@ -2218,6 +2287,22 @@ export function App() {
         scale: nextScale,
         fitMode: "free"
       };
+    });
+  };
+
+  const changeSpreadMode = (spreadMode: ReadingState["spreadMode"]) => {
+    setReading((state) => {
+      const next = { ...state, spreadMode };
+      saveViewPreferences({ spreadMode: next.spreadMode, flowMode: next.flowMode });
+      return next;
+    });
+  };
+
+  const changeFlowMode = (flowMode: ReadingState["flowMode"]) => {
+    setReading((state) => {
+      const next = { ...state, flowMode };
+      saveViewPreferences({ spreadMode: next.spreadMode, flowMode: next.flowMode });
+      return next;
     });
   };
 
@@ -2606,13 +2691,13 @@ export function App() {
                   <div className="segmented-control">
                     <button
                       className={reading.spreadMode === "single" ? "active" : ""}
-                      onClick={() => setReading((state) => ({ ...state, spreadMode: "single" }))}
+                      onClick={() => changeSpreadMode("single")}
                     >
                       {t("singlePage")}
                     </button>
                     <button
                       className={reading.spreadMode === "double" ? "active" : ""}
-                      onClick={() => setReading((state) => ({ ...state, spreadMode: "double" }))}
+                      onClick={() => changeSpreadMode("double")}
                     >
                       {t("doublePage")}
                     </button>
@@ -2623,13 +2708,13 @@ export function App() {
                   <div className="segmented-control">
                     <button
                       className={reading.flowMode === "paged" ? "active" : ""}
-                      onClick={() => setReading((state) => ({ ...state, flowMode: "paged" }))}
+                      onClick={() => changeFlowMode("paged")}
                     >
                       {t("paged")}
                     </button>
                     <button
                       className={reading.flowMode === "scroll" ? "active" : ""}
-                      onClick={() => setReading((state) => ({ ...state, flowMode: "scroll" }))}
+                      onClick={() => changeFlowMode("scroll")}
                     >
                       {t("scroll")}
                     </button>
@@ -3383,6 +3468,7 @@ function PdfPageView({
   const textDragHasMovedRef = useRef(false);
   const textSelectionFrameRef = useRef<number | null>(null);
   const pendingTextSelectionDraftRef = useRef<{ start: number; end: number } | null>(null);
+  const annotationClickStartRef = useRef<{ x: number; y: number } | null>(null);
   const scaleRef = useRef(reading.scale);
   const rotationRef = useRef(reading.rotation);
   const usePdfiumRender = Boolean(pdfData && isPdfiumRenderEnabled());
@@ -3463,6 +3549,36 @@ function PdfPageView({
 
       const pixelRatio = canvasPixelRatio;
 
+      const extractOcrModelFromCanvas = async (sourceCanvas: HTMLCanvasElement, width: number, height: number) => {
+        if (!window.pdfReadingOcr) return null;
+        const data = await canvasToPngData(sourceCanvas);
+        if (isCancelled || !data) return null;
+        const ocrModel = await window.pdfReadingOcr.extractPage({
+          data,
+          page: pageNumber,
+          width,
+          height,
+          scale: reading.scale,
+          rotation: reading.rotation
+        });
+        if (isCancelled || !isTextPageModel(ocrModel)) return null;
+        return {
+          ...ocrModel,
+          words: ocrModel.words?.length ? ocrModel.words : buildTextWords(ocrModel.text, ocrModel.chars),
+          source: "ocr" as const
+        };
+      };
+
+      const applyOcrFallbackFromCanvas = (sourceCanvas: HTMLCanvasElement, width: number, height: number) => {
+        extractOcrModelFromCanvas(sourceCanvas, width, height)
+          .then((ocrModel) => {
+            if (isCancelled || !ocrModel) return;
+            setTextModel(ocrModel);
+            onTextModel(pageNumber, ocrModel);
+          })
+          .catch(() => undefined);
+      };
+
       const renderWithPdfium = async () => {
         if (!usePdfiumRender || !pdfData || !window.pdfReadingRender) return false;
         const renderPixelRatio = canvasPixelRatio;
@@ -3497,13 +3613,15 @@ function PdfPageView({
         }
         if (isCancelled) return true;
 
-        const pdfiumTextModel = isTextPageModel(result.textModel)
+        const rawTextModel = isStructuredTextPageModel(result.textModel) ? result.textModel : null;
+        const pdfiumTextModel = rawTextModel && isReadableTextModel(rawTextModel.text)
           ? scaleTextPageModel({
-              ...result.textModel,
-              words: result.textModel.words?.length ? result.textModel.words : buildTextWords(result.textModel.text, result.textModel.chars),
+              ...rawTextModel,
+              words: rawTextModel.words?.length ? rawTextModel.words : buildTextWords(rawTextModel.text, rawTextModel.chars),
               source: "pdfium" as const
             }, 1 / renderPixelRatio)
           : null;
+        const shouldUseOcrModel = rawTextModel ? shouldTryOcrFallback(rawTextModel) : true;
 
         canvas.width = nextCanvas.width;
         canvas.height = nextCanvas.height;
@@ -3523,6 +3641,9 @@ function PdfPageView({
         if (pdfiumTextModel) {
           setTextModel(pdfiumTextModel);
           onTextModel(pageNumber, pdfiumTextModel);
+        }
+        if (shouldUseOcrModel) {
+          applyOcrFallbackFromCanvas(nextCanvas, cssWidth, cssHeight);
         }
         textLayerContainer.replaceChildren();
         return true;
@@ -3574,30 +3695,8 @@ function PdfPageView({
             cacheContext.drawImage(canvas, 0, 0);
             pageCanvasCache.set(key, cached);
 
-            if (!fallbackTextModel || !shouldTryOcrFallback(fallbackTextModel) || !window.pdfReadingOcr) return;
-            canvasToPngData(canvas)
-              .then((data) => {
-                if (isCancelled || !data) return null;
-                return window.pdfReadingOcr?.extractPage({
-                  data,
-                  page: pageNumber,
-                  width: viewport.width,
-                  height: viewport.height,
-                  scale: reading.scale,
-                  rotation: reading.rotation
-                });
-              })
-              .then((ocrModel) => {
-                if (isCancelled || !isTextPageModel(ocrModel)) return;
-                const nextModel = {
-                  ...ocrModel,
-                  words: ocrModel.words?.length ? ocrModel.words : buildTextWords(ocrModel.text, ocrModel.chars),
-                  source: "ocr" as const
-                };
-                setTextModel(nextModel);
-                onTextModel(pageNumber, nextModel);
-              })
-              .catch(() => undefined);
+            if (!fallbackTextModel || !shouldTryOcrFallback(fallbackTextModel)) return;
+            applyOcrFallbackFromCanvas(canvas, viewport.width, viewport.height);
           })
           .catch(() => undefined);
 
@@ -3613,7 +3712,6 @@ function PdfPageView({
         if (!isCancelled) {
           const fallbackModel = buildTextPageModel(textContent, viewport);
           fallbackTextModel = fallbackModel;
-
           if (pdfData && window.pdfReadingText) {
             window.pdfReadingText
               .extractPage({
@@ -3636,12 +3734,11 @@ function PdfPageView({
                 };
                 const alignedModel = alignTextModelYToReference(candidateModel, fallbackModel);
                 const nextModel =
-                  isCompatibleTextModel(alignedModel, fallbackModel) &&
-                  isSpatiallyReliableTextModel(alignedModel, fallbackModel)
+                  isReadableTextModel(alignedModel.text) && isSpatiallyReliableTextModel(alignedModel, fallbackModel)
                     ? alignedModel
-                    : null;
-                setTextModel(nextModel ?? fallbackModel);
-                onTextModel(pageNumber, nextModel ?? fallbackModel);
+                    : fallbackModel;
+                setTextModel(nextModel);
+                onTextModel(pageNumber, nextModel);
               })
               .catch(() => {
                 if (isCancelled) return;
@@ -3884,16 +3981,22 @@ function PdfPageView({
         </div>
       ) : null}
       <div className="annotation-layer">
-        {annotations.map((annotation) => {
+        {getAnnotationClickOrder(annotations).map((annotation, orderIndex) => {
           const noteIndex = noteOrder.findIndex((item) => item.id === annotation.id) + 1;
           return (
             <button
               className={`annotation-mark ${annotation.style} ${annotationRects(annotation).length > 1 ? "multi" : ""} ${activeAnnotationId === annotation.id ? "active" : ""}`}
               key={annotation.id}
-              style={markStyle(annotation, pageSize)}
-              onPointerDown={(event) => event.stopPropagation()}
+              style={markStyle(annotation, pageSize, orderIndex)}
+              onPointerDown={(event) => {
+                annotationClickStartRef.current = { x: event.clientX, y: event.clientY };
+                if (tool.mode === "select") event.stopPropagation();
+              }}
               onClick={(event) => {
                 event.stopPropagation();
+                const start = annotationClickStartRef.current;
+                annotationClickStartRef.current = null;
+                if (tool.mode === "annotate" && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return;
                 onSelectAnnotation(annotation.id);
               }}
               title={annotation.hasNote ? t("linkedNote", { index: noteIndex }) : t("annotationWithoutNote")}
@@ -4982,7 +5085,7 @@ function textSelectionRectToStyle(rect: AnnotationRect, pageSize: { width: numbe
   const top = rect.y * pageSize.height;
   const height = rect.height * pageSize.height;
   const center = top + height / 2;
-  const targetHeight = Math.max(height * 1.18, 22);
+  const targetHeight = Math.max(height * 1.05, 19);
   const visualTop = Math.max(0, center - targetHeight / 2);
   const visualBottom = Math.min(pageSize.height, center + targetHeight / 2);
   return {
@@ -5012,8 +5115,28 @@ function markStyleForRect(rect: AnnotationRect, color: string, pageSize: { width
   } as CSSProperties;
 }
 
-function markStyle(annotation: PaperAnnotation, pageSize: { width: number; height: number }) {
-  return markStyleForRect(annotation.rect, annotation.color, pageSize);
+function markStyle(annotation: PaperAnnotation, pageSize: { width: number; height: number }, orderIndex?: number) {
+  return {
+    ...markStyleForRect(annotation.rect, annotation.color, pageSize),
+    ...(orderIndex === undefined ? {} : { zIndex: 20 + orderIndex })
+  } as CSSProperties;
+}
+
+function getAnnotationClickOrder(annotations: PaperAnnotation[]) {
+  return [...annotations].sort((left, right) => {
+    const rightArea = annotationClickArea(right);
+    const leftArea = annotationClickArea(left);
+    if (rightArea !== leftArea) return rightArea - leftArea;
+    const rightSegments = annotationRects(right).length;
+    const leftSegments = annotationRects(left).length;
+    if (rightSegments !== leftSegments) return rightSegments - leftSegments;
+    return new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime();
+  });
+}
+
+function annotationClickArea(annotation: PaperAnnotation) {
+  const rect = annotation.rect;
+  return Math.max(0, rect.width) * Math.max(0, rect.height);
 }
 
 function segmentStyleForRect(

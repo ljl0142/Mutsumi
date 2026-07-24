@@ -91,7 +91,7 @@ def main():
     start_boundary = boundary_index(textpage, start_raw, start_point, page_width, page_height, scale, rotation)
     end_boundary = boundary_index(textpage, end_raw, end_point, page_width, page_height, scale, rotation)
     if start_boundary is None or end_boundary is None:
-        print(json.dumps({"available": True, "page": page_number, "empty": True}, ensure_ascii=False))
+        print(json.dumps({"available": True, "page": page_number, "empty": True}, ensure_ascii=True))
         return
 
     start = min(start_boundary, end_boundary)
@@ -117,7 +117,7 @@ def main():
         "start": start,
         "end": end,
         "rects": rects,
-    }, ensure_ascii=False))
+    }, ensure_ascii=True))
 
 
 if __name__ == "__main__":

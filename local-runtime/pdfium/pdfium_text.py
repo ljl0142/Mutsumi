@@ -251,7 +251,7 @@ def main():
         "width": width,
         "height": height,
         **model,
-    }, ensure_ascii=False))
+    }, ensure_ascii=True))
 
 
 if __name__ == "__main__":

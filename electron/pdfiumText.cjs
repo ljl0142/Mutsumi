@@ -57,6 +57,26 @@ function pdfiumEnv() {
   };
 }
 
+function stringifyAsciiJson(value) {
+  return JSON.stringify(value).replace(/[^\x00-\x7F]/g, (char) => {
+    return `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`;
+  });
+}
+
+function decodePdfiumOutput(chunks) {
+  const buffer = Buffer.concat(chunks);
+  if (!buffer.length) return "";
+
+  const utf8 = new TextDecoder("utf-8", { fatal: false }).decode(buffer);
+  if (!utf8.includes("\uFFFD")) return utf8;
+
+  try {
+    return new TextDecoder("gb18030", { fatal: false }).decode(buffer);
+  } catch {
+    return utf8;
+  }
+}
+
 function pythonCandidates() {
   if (process.env.PDF_READING_PYTHON) return [[process.env.PDF_READING_PYTHON, []]];
   const roots = Array.from(new Set([
@@ -85,19 +105,19 @@ function runPdfiumProcess(command, args, request, targetScript = scriptPath()) {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true
     });
-    let stdout = "";
-    let stderr = "";
+    const stdoutChunks = [];
+    const stderrChunks = [];
     const timer = setTimeout(() => {
       child.kill();
       reject(new Error("PDFium text extraction timed out."));
     }, PDFIUM_TIMEOUT_MS);
 
     child.stdout.on("data", (chunk) => {
-      stdout += chunk.toString("utf8");
+      stdoutChunks.push(Buffer.from(chunk));
     });
 
     child.stderr.on("data", (chunk) => {
-      stderr += chunk.toString("utf8");
+      stderrChunks.push(Buffer.from(chunk));
     });
 
     child.on("error", (error) => {
@@ -107,6 +127,8 @@ function runPdfiumProcess(command, args, request, targetScript = scriptPath()) {
 
     child.on("close", (code) => {
       clearTimeout(timer);
+      const stdout = decodePdfiumOutput(stdoutChunks);
+      const stderr = decodePdfiumOutput(stderrChunks);
       if (code !== 0) {
         reject(new Error(stderr.trim() || `PDFium text extraction exited with code ${code}.`));
         return;
@@ -119,7 +141,7 @@ function runPdfiumProcess(command, args, request, targetScript = scriptPath()) {
       }
     });
 
-    child.stdin.end(JSON.stringify(request));
+    child.stdin.end(stringifyAsciiJson(request));
   });
 }
 
