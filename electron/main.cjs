@@ -3,12 +3,11 @@ const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
 const { extractPageTextWithPdfium, renderPageWithPdfium, selectTextWithPdfium } = require("./pdfiumText.cjs");
-const { runCloudAssistant } = require("./cloudAssistant.cjs");
-const { getFreeQuota, runFreeAssistant } = require("./freeAssistant.cjs");
+const { configuredServiceUrl, getFreeQuota, runFreeAssistant } = require("./freeAssistant.cjs");
 
 const isDev = process.env.NODE_ENV === "development" || process.env.ELECTRON_START_URL;
 const devUrl = process.env.ELECTRON_START_URL || "http://127.0.0.1:5173";
-let freeServiceUrl = "";
+const freeServiceUrl = configuredServiceUrl() || (isDev ? "http://127.0.0.1:8787" : "");
 const splashByWebContentsId = new Map();
 let localTranslatorModule = null;
 let ocrTextModule = null;
@@ -31,27 +30,6 @@ function readJson(filePath) {
     return null;
   }
 }
-
-function readBundledServiceConfig() {
-  const candidates = [
-    process.resourcesPath ? path.join(process.resourcesPath, "service-config.json") : "",
-    path.join(__dirname, "service-config.json"),
-    path.join(__dirname, "..", "service-config.json")
-  ].filter(Boolean);
-
-  for (const candidate of candidates) {
-    const config = readJson(candidate);
-    const serviceUrl = config?.serviceUrl;
-    if (typeof serviceUrl === "string" && serviceUrl.trim()) return serviceUrl.trim();
-  }
-  return "";
-}
-
-function resolveFreeServiceUrl() {
-  return process.env.MUTSUMI_SERVICE_URL?.trim() || readBundledServiceConfig() || (isDev ? "http://127.0.0.1:8787" : "");
-}
-
-freeServiceUrl = resolveFreeServiceUrl();
 
 function writeJson(filePath, value) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -416,11 +394,7 @@ ipcMain.handle("translator:translate", (_event, request) => translateLocally(req
 
 ipcMain.handle("assistant:run", async (_event, request) => {
   try {
-    const settings = readJson(settingsPath()) || {};
-    const personalKey = settings.apiKeys?.[request.provider]?.trim();
-    const value = personalKey
-      ? await runCloudAssistant(request, settings)
-      : await runFreeAssistant(freeServiceUrl, getDeviceId(), request);
+    const value = await runFreeAssistant(freeServiceUrl, getDeviceId(), request);
     return { ok: true, value };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };

@@ -1,7 +1,7 @@
 const http = require("node:http");
-const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
+const { configuredServiceUrl } = require("./freeAssistant.cjs");
 
 const projectRoot = path.join(__dirname, "..");
 const viteBin = path.join(projectRoot, "node_modules", "vite", "bin", "vite.js");
@@ -9,17 +9,6 @@ const electronBin = require("electron");
 const mainProcess = path.join(__dirname, "main.cjs");
 const serviceProcess = path.join(projectRoot, "server", "index.cjs");
 const devUserDataDir = path.join("D:", "AliceWonderland", "Tools", "pdf_data");
-
-function loadDevelopmentServiceKey() {
-  const settingsFile = path.join(process.env.PDF_READING_USER_DATA_DIR || devUserDataDir, "storage", "assistant-settings.json");
-  try {
-    const settings = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
-    const key = settings?.apiKeys?.qwen?.trim();
-    return key ? { DASHSCOPE_API_KEY: key } : {};
-  } catch {
-    return {};
-  }
-}
 
 function spawnProcess(command, args, env = {}) {
   return spawn(command, args, {
@@ -86,23 +75,26 @@ function cleanup() {
 }
 
 (async () => {
+  const mock = process.env.MUTSUMI_FREE_MOCK === "1";
+  const hostedServiceUrl = mock ? "" : configuredServiceUrl();
   const [rendererPort, servicePort] = await Promise.all([
     findAvailablePort(5173),
-    findAvailablePort(8787)
+    hostedServiceUrl ? null : findAvailablePort(8787)
   ]);
   const rendererUrl = `http://127.0.0.1:${rendererPort}`;
-  const serviceUrl = `http://127.0.0.1:${servicePort}`;
+  const serviceUrl = hostedServiceUrl || `http://127.0.0.1:${servicePort}`;
 
-  service = spawnProcess(process.execPath, [serviceProcess], {
-    MUTSUMI_SERVICE_PORT: String(servicePort),
-    MUTSUMI_FREE_MOCK: process.env.MUTSUMI_FREE_MOCK ?? "0",
-    ...loadDevelopmentServiceKey()
-  });
+  if (servicePort !== null) {
+    service = spawnProcess(process.execPath, [serviceProcess], {
+      MUTSUMI_SERVICE_PORT: String(servicePort),
+      MUTSUMI_FREE_MOCK: mock ? "1" : "0"
+    });
+  }
   vite = spawnProcess(process.execPath, [viteBin, "--host", "127.0.0.1", "--port", String(rendererPort), "--strictPort"]);
 
   await Promise.all([
     waitForUrl(rendererUrl, "Vite dev server"),
-    waitForUrl(`${serviceUrl}/health`, "Mutsumi free service")
+    service ? waitForUrl(`${serviceUrl}/health`, "Mutsumi free service") : null
   ]);
   return { rendererUrl, serviceUrl };
 })()

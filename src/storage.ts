@@ -17,7 +17,6 @@ type DesktopTranslatorBridge = {
 type DesktopAssistantBridge = {
   run: (request: {
     mode: "translate" | "ask";
-    provider: "gpt" | "gemini" | "deepseek" | "qwen";
     text: string;
     page: number;
     question?: string;
@@ -93,15 +92,8 @@ declare global {
   }
 }
 
-export const defaultAssistantSettings: AssistantSettings = {
+const defaultAssistantSettings: AssistantSettings = {
   providerMode: "auto",
-  cloudProvider: "gpt",
-  apiKeys: {
-    gpt: "",
-    gemini: "",
-    deepseek: "",
-    qwen: ""
-  },
   sourceLanguage: "en",
   targetLanguage: "zh"
 };
@@ -127,18 +119,11 @@ function parseJson<T>(value: string | null): T | null {
   }
 }
 
-type LegacyAssistantSettings = Partial<AssistantSettings> & { apiKey?: string };
-
-function normalizeAssistantSettings(saved?: LegacyAssistantSettings | null): AssistantSettings {
-  const legacyApiKey = saved?.apiKey?.trim();
+function normalizeAssistantSettings(saved: Partial<AssistantSettings> | null): AssistantSettings {
   return {
-    ...defaultAssistantSettings,
-    ...saved,
-    apiKeys: {
-      ...defaultAssistantSettings.apiKeys,
-      ...(saved?.apiKeys ?? {}),
-      ...(legacyApiKey ? { gpt: legacyApiKey } : {})
-    }
+    providerMode: saved?.providerMode ?? defaultAssistantSettings.providerMode,
+    sourceLanguage: saved?.sourceLanguage ?? defaultAssistantSettings.sourceLanguage,
+    targetLanguage: saved?.targetLanguage ?? defaultAssistantSettings.targetLanguage
   };
 }
 
@@ -223,7 +208,7 @@ export const storage = {
     const desktopSettings = window.pdfReadingStorage?.loadAssistantSettings();
     if (desktopSettings) return normalizeAssistantSettings(desktopSettings);
 
-    const saved = parseJson<LegacyAssistantSettings>(window.localStorage.getItem(assistantSettingsKey()));
+    const saved = parseJson<Partial<AssistantSettings>>(window.localStorage.getItem(assistantSettingsKey()));
     return normalizeAssistantSettings(saved);
   },
 

@@ -28,6 +28,13 @@ export type AnnotationRect = {
   height: number;
 };
 
+export type TextSelectionOverlayRect = AnnotationRect & {
+  punctuation?: boolean;
+  formula?: boolean;
+  vertical?: boolean;
+  lineLimits?: { top?: number; bottom?: number };
+};
+
 export type TextAnnotationRange = {
   start: number;
   end: number;
@@ -40,6 +47,7 @@ export type PaperAnnotation = {
   page: number;
   rect: AnnotationRect;
   rects?: AnnotationRect[];
+  textSelectionRects?: TextSelectionOverlayRect[];
   color: string;
   style: AnnotationStyle;
   kind: AnnotationKind;
@@ -73,8 +81,6 @@ export type CloudProvider = "gpt" | "gemini" | "deepseek" | "qwen";
 
 export type AssistantSettings = {
   providerMode: "auto" | "local" | "cloud";
-  cloudProvider: CloudProvider;
-  apiKeys: Record<CloudProvider, string>;
   sourceLanguage: string;
   targetLanguage: string;
 };

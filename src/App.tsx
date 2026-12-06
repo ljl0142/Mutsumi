@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createContext, useContext } from "react";
 import type { CSSProperties, ReactNode, TextareaHTMLAttributes } from "react";
 import {
@@ -29,8 +29,10 @@ import {
   ZoomOut
 } from "lucide-react";
 import appIconUrl from "../build/icon.png";
+import { collectMathSelectionUnits, displayMathAtPoint, findFractionBar, mathDragRange } from "./pdfMathSelection";
+import type { MathSelectionUnit } from "./pdfMathSelection";
 import { pdfjsLib } from "./pdfWorker";
-import { appBridge, defaultAssistantSettings, getPaperKey, storage } from "./storage";
+import { appBridge, getPaperKey, storage } from "./storage";
 import type {
   AnnotationKind,
   AnnotationRect,
@@ -44,7 +46,8 @@ import type {
   PaperSheetNote,
   PaperSource,
   ReadingState,
-  TextAnnotationRange
+  TextAnnotationRange,
+  TextSelectionOverlayRect
 } from "./types";
 
 type PdfDocument = Awaited<ReturnType<typeof pdfjsLib.getDocument>["promise"]>;
@@ -100,12 +103,14 @@ type TextSelectionState = {
   page: number;
   position: { left: number; top: number };
   rects?: AnnotationRect[];
+  overlayRects?: TextSelectionOverlayRect[];
   range?: TextAnnotationRange;
 };
 
 type AnnotationGeometry = {
   rect: AnnotationRect;
   rects?: AnnotationRect[];
+  textSelectionRects?: TextSelectionOverlayRect[];
 };
 
 type AppTheme = "default";
@@ -184,7 +189,7 @@ const englishTranslations: Record<string, string> = {
   copy: "Copy",
   translate: "Translate",
   ask: "Ask",
-  localPreferences: "Local preferences and model configuration",
+  localPreferences: "Local preferences and AI quota",
   closeSettings: "Close settings",
   theme: "Theme",
   defaultThemeOnly: "Only the default theme is currently available",
@@ -192,12 +197,11 @@ const englishTranslations: Record<string, string> = {
   language: "Language",
   chooseLanguage: "Choose the interface language",
   interfaceLanguage: "Interface language",
-  api: "API",
-  apiDescription: "Used for cloud translation and questions",
+  aiAssistant: "AI assistant",
+  freeQuotaDescription: "Cloud translation and questions use this quota",
   freeQuota: "Mutsumi free quota",
   freeQuotaRemaining: "{remaining} of {limit} requests remaining this month",
   freeQuotaUnavailable: "Free quota is currently unavailable",
-  defaultFreeModel: "Qwen is used by default",
   dataDirectory: "Data directory",
   dataDirectoryDescription: "Choose where Mutsumi stores notes, settings, models, and cache",
   currentLocation: "Current location",
@@ -211,10 +215,6 @@ const englishTranslations: Record<string, string> = {
   dataDirectoryUnavailable: "This build cannot change the data directory yet.",
   selectDirectoryFailed: "Could not change the data directory.",
   nestedDataDirectoryError: "Please choose a folder outside the current data directory.",
-  configured: "Configured",
-  notConfigured: "Not configured",
-  apiKeyPlaceholder: "Enter {provider} API key",
-  clear: "Clear",
   aiEmpty: "Select text and click Translate or Ask to show its context here.",
   sourcePage: "Source: page {page}",
   questionPlaceholder: "Enter your question",
@@ -222,7 +222,6 @@ const englishTranslations: Record<string, string> = {
   automatic: "Auto",
   cloud: "Cloud",
   local: "Local",
-  model: "Model",
   processing: "Processing...",
   translationResult: "Translation",
   answer: "Answer",
@@ -235,9 +234,9 @@ const englishTranslations: Record<string, string> = {
   freeQuotaSource: "Free quota",
   localSource: "Local",
   askedQuestion: "Question",
-  autoModelHint: "Auto mode prioritizes {provider}; if unavailable, local translation is used.",
-  askModelHint: "Questions use {provider}.",
-  freeModelHint: "Mutsumi's free quota uses Qwen. Add a {provider} API key in Settings to use your own model.",
+  autoModelHint: "Auto mode uses the free quota first and falls back to local translation.",
+  askModelHint: "Questions use the Mutsumi free quota.",
+  freeModelHint: "Cloud translation uses the Mutsumi free quota.",
   thumbnailEmpty: "Open a PDF to show page thumbnails.",
   searchText: "Search text",
   indexing: "Building search index...",
@@ -253,8 +252,8 @@ const englishTranslations: Record<string, string> = {
   localTranslationUnavailable: "Local translation is not available in this environment.",
   cloudUnavailable: "No cloud model channel is available in this environment.",
   genericFailure: "Processing failed.",
-  freeQuotaExhausted: "Your Mutsumi free quota has been used up for this month. Add your own API key or wait for the quota to reset.",
-  freeServiceUnavailable: "The Mutsumi free model is currently unavailable. You can add your own API key in Settings.",
+  freeQuotaExhausted: "Your Mutsumi free quota has been used up for this month.",
+  freeServiceUnavailable: "The Mutsumi AI service is temporarily unavailable. Please try again later.",
   noteSheetTitle: "Page {page} note sheet {index}"
 };
 
@@ -274,11 +273,10 @@ const chineseTranslations: Record<string, string> = {
   noteSheetManager: "笔记纸管理", noteSheetManagerDescription: "查看和编辑当前文档中的所有笔记纸", noteSheetDetail: "笔记纸详情",
   noNoteSheets: "还没有笔记纸", jumpToNoteSheet: "跳转到页面", noteSheetUpdated: "更新于 {time}", collapseNoteSheet: "收起笔记纸",
   emptyNoteSheet: "还没有笔记纸。点击添加，记录推导、代码或公式。", resizeNoteSheet: "拖拽调整笔记纸高度",
-  deleteNoteSheet: "删除笔记纸", copy: "复制", translate: "翻译", ask: "提问", localPreferences: "本机偏好与模型配置",
+  deleteNoteSheet: "删除笔记纸", copy: "复制", translate: "翻译", ask: "提问", localPreferences: "本机偏好与 AI 额度",
   closeSettings: "关闭设置", theme: "主题", defaultThemeOnly: "当前仅支持默认主题", defaultTheme: "默认", language: "语言",
-  chooseLanguage: "选择界面语言", interfaceLanguage: "界面语言", api: "API", apiDescription: "用于云端翻译和提问",
+  chooseLanguage: "选择界面语言", interfaceLanguage: "界面语言", aiAssistant: "AI 助手", freeQuotaDescription: "云端翻译和提问使用此额度",
   freeQuota: "Mutsumi 免费额度", freeQuotaRemaining: "本月剩余 {remaining} / {limit} 次", freeQuotaUnavailable: "免费额度暂时不可用",
-  defaultFreeModel: "默认使用 Qwen",
   dataDirectory: "数据目录",
   dataDirectoryDescription: "选择 Mutsumi 保存注释、设置、模型和缓存的位置",
   currentLocation: "当前位置",
@@ -292,21 +290,20 @@ const chineseTranslations: Record<string, string> = {
   dataDirectoryUnavailable: "当前版本暂不支持修改数据目录。",
   selectDirectoryFailed: "修改数据目录失败。",
   nestedDataDirectoryError: "请选择当前数据目录之外的文件夹。",
-  configured: "已设置", notConfigured: "未设置", apiKeyPlaceholder: "输入 {provider} API key", clear: "清除",
   aiEmpty: "选中文本后点击翻译或提问，这里会显示上下文。", sourcePage: "来源：第 {page} 页",
-  questionPlaceholder: "输入你想追问的问题", mode: "模式", automatic: "自动", cloud: "云端", local: "本地", model: "模型",
+  questionPlaceholder: "输入你想追问的问题", mode: "模式", automatic: "自动", cloud: "云端", local: "本地",
   processing: "处理中...", translationResult: "翻译结果", answer: "回答",
   recentQueries: "最近查询", noRecentQueries: "还没有查询记录", collapseHistory: "收起", clearHistory: "清空", deleteHistory: "删除",
   ownApi: "自有 API", freeQuotaSource: "免费额度", localSource: "本地", askedQuestion: "问题",
-  autoModelHint: "自动模式会优先使用 {provider}；模型不可用时尝试本地翻译。", askModelHint: "提问会使用 {provider}。",
-  freeModelHint: "免费额度默认使用 Qwen；在设置中填写 {provider} API key 后可使用自己的模型。",
+  autoModelHint: "自动模式优先使用免费额度，云端不可用时尝试本地翻译。", askModelHint: "提问使用 Mutsumi 免费额度。",
+  freeModelHint: "云端翻译使用 Mutsumi 免费额度。",
   thumbnailEmpty: "打开 PDF 后显示页面缩略图。", searchText: "搜索文本", indexing: "正在建立搜索索引...",
   searchResults: "{count} 个结果", searchPrompt: "输入关键词开始搜索", addNoteSheet: "添加笔记纸", add: "添加",
   selectPdfError: "请选择 PDF 文件。", loadPdfError: "PDF 加载失败，请换一个文件试试。", enterQuestionError: "请先输入问题。",
   localModelNotice: "首次加载本地模型会稍慢。", cloudQuestionRequired: "提问需要选择可用的云端模型。",
   localTranslationUnavailable: "当前环境没有可用的本地翻译能力。", cloudUnavailable: "当前环境没有可用的云端模型通道。",
-  genericFailure: "处理失败。", freeQuotaExhausted: "本月免费额度已用完。你可以填写自己的 API key，或等待额度重置。",
-  freeServiceUnavailable: "免费模型暂时不可用。你可以在设置中填写自己的 API key。", noteSheetTitle: "第 {page} 页笔记纸 {index}"
+  genericFailure: "处理失败。", freeQuotaExhausted: "本月免费额度已用完。",
+  freeServiceUnavailable: "Mutsumi AI 服务暂时不可用，请稍后重试。", noteSheetTitle: "第 {page} 页笔记纸 {index}"
 };
 
 function translate(language: AppLanguage, key: string, params: TranslationParams = {}) {
@@ -334,6 +331,12 @@ type TextLine = {
   start: number;
   end: number;
   line: number;
+  angle?: number;
+};
+
+type SelectionLine = Pick<TextLine, "left" | "right" | "top" | "bottom"> & {
+  line: number;
+  limits: { top?: number; bottom?: number };
 };
 
 type TextCharBox = {
@@ -347,6 +350,7 @@ type TextCharBox = {
   width: number;
   height: number;
   sourceIndex?: number;
+  angle?: number;
 };
 
 type TextRun = {
@@ -379,6 +383,8 @@ type TextPageModel = {
   lines: TextLine[];
   runs: TextRun[];
   words: TextWord[];
+  mathUnits?: MathSelectionUnit[];
+  selectionLines?: Map<number, SelectionLine>;
   source?: "pdfjs" | "pdfium" | "hybrid" | "ocr";
 };
 
@@ -505,12 +511,6 @@ function getUserFacingErrorMessage(errorValue: unknown) {
 }
 
 function localizeErrorMessage(language: AppLanguage, message: string) {
-  const missingKeyCode = message.match(/^ASSISTANT_API_KEY_MISSING:(.+)$/u);
-  if (missingKeyCode) {
-    return language === "en"
-      ? `${missingKeyCode[1]} is unavailable. Add its API key in Settings.`
-      : `${missingKeyCode[1]} 模型不可用：请先在设置中填写 API key。`;
-  }
   if (message === "ASSISTANT_UNKNOWN_PROVIDER") {
     return language === "en" ? "Unknown cloud model." : "未知云端模型。";
   }
@@ -518,7 +518,8 @@ function localizeErrorMessage(language: AppLanguage, message: string) {
     return language === "en" ? "The cloud model returned an empty response." : "云端模型返回了空内容。";
   }
   if (message === "FREE_QUOTA_EXHAUSTED") return translate(language, "freeQuotaExhausted");
-  if (["FREE_SERVICE_NOT_CONFIGURED", "FREE_SERVICE_MODEL_UNAVAILABLE", "FREE_SERVICE_FAILED"].includes(message)) {
+  if (["FREE_SERVICE_NOT_CONFIGURED", "FREE_SERVICE_MODEL_UNAVAILABLE", "FREE_SERVICE_FAILED"].includes(message)
+    || message.startsWith("FREE_SERVICE_FAILED:")) {
     return translate(language, "freeServiceUnavailable");
   }
   const requestFailure = message.match(/^ASSISTANT_REQUEST_FAILED(?::(\d+))?$/u);
@@ -535,8 +536,6 @@ function localizeErrorMessage(language: AppLanguage, message: string) {
     "请先输入问题。": englishTranslations.enterQuestionError
   };
   if (knownMessages[message]) return knownMessages[message];
-  const missingKey = message.match(/^(.+?) 模型不可用：请先在设置中填写 API key。$/u);
-  if (missingKey) return `${missingKey[1]} is unavailable. Add its API key in Settings.`;
   if (message.includes("本地翻译超时")) return "Local translation timed out.";
   if (message.includes("本地翻译失败")) return "Local translation failed.";
   if (message.includes("本地翻译进程已退出") || message.includes("本地翻译 worker 已退出")) {
@@ -578,7 +577,6 @@ async function runCloudAssistant(draft: AssistantDraft, settings: AssistantSetti
   if (!window.pdfReadingAssistant) throw new Error("当前环境没有可用的云端模型通道。");
   return window.pdfReadingAssistant.run({
     mode: draft.mode,
-    provider: settings.cloudProvider,
     text: draft.text,
     page: draft.page,
     question: draft.question,
@@ -606,11 +604,19 @@ function getVisibleAnnotationPages(reading: ReadingState) {
   return [reading.currentPage];
 }
 
+function rotateTextPoint(x: number, y: number, angle: number) {
+  if (angle === 90) return { x: -y, y: x };
+  if (angle === 180) return { x: -x, y: -y };
+  if (angle === 270) return { x: y, y: -x };
+  return { x, y };
+}
+
 function buildTextPageModel(
   textContent: { items: Array<unknown>; styles?: Record<string, { fontFamily?: string }> },
   viewport: pdfjsLib.PageViewport
 ): TextPageModel {
-  const runBuckets = new Map<number, Array<Omit<TextRun, "start" | "end" | "line">>>();
+  type LineRuns = Array<Omit<TextRun, "start" | "end" | "line">>;
+  const flows = new Map<number, { buckets: Map<number, LineRuns>; characters: number }>();
 
   textContent.items.forEach((item, itemIndex) => {
     if (!isTextItem(item)) return;
@@ -618,8 +624,8 @@ function buildTextPageModel(
     const text = rawText.trim();
     if (!text) return;
     const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
-    const rawLeft = tx[4];
-    const top = tx[5];
+    const angle = (Math.round(Math.atan2(tx[1], tx[0]) / (Math.PI / 2)) * 90 + 360) % 360;
+    const { x: rawLeft, y: top } = rotateTextPoint(tx[4], tx[5], (360 - angle) % 360);
     const rawWidth = Math.abs(item.width * viewport.scale);
     const height = Math.max(Math.abs(item.height * viewport.scale), Math.hypot(tx[2], tx[3]), 8 * viewport.scale);
     const fontFamily = textContent.styles?.[item.fontName ?? ""]?.fontFamily ?? "serif";
@@ -629,7 +635,8 @@ function buildTextPageModel(
     const width = metrics.width;
     const lineStep = Math.max(4, height * 0.35);
     const key = Math.round(top / lineStep) * lineStep;
-    const bucket = runBuckets.get(key) ?? [];
+    const flow = flows.get(angle) ?? { buckets: new Map<number, LineRuns>(), characters: 0 };
+    const bucket = flow.buckets.get(key) ?? [];
     const chars = Array.from(text);
     const weights = getTextCharWeights(text, fontSize, fontFamily);
     const totalWeight = weights.reduce((sum, weight) => sum + weight, 0) || 1;
@@ -659,15 +666,19 @@ function buildTextPageModel(
       bottom: top,
       chars: runChars
     });
-    runBuckets.set(key, bucket);
+    flow.buckets.set(key, bucket);
+    flow.characters += chars.length;
+    flows.set(angle, flow);
   });
 
   let fullText = "";
   const chars: TextCharBox[] = [];
   const runs: TextRun[] = [];
-  const lines = Array.from(runBuckets.entries())
-    .sort(([topA], [topB]) => topA - topB)
-    .map(([, items], lineIndex) => {
+  const lines = [...flows.entries()].sort(([left, a], [right, b]) => b.characters - a.characters || left - right)
+    .flatMap(([angle, flow]) => [...flow.buckets.entries()]
+      .sort(([topA], [topB]) => topA - topB)
+      .map(([, items]) => ({ angle, items })))
+    .map(({ angle, items }, lineIndex) => {
       const sortedRuns = items.sort((left, right) => left.left - right.left);
       const lineStart = fullText.length;
       const averageWidth = getAverageRunCharWidth(sortedRuns);
@@ -680,15 +691,27 @@ function buildTextPageModel(
         }
 
         const start = fullText.length;
-        const indexedChars = run.chars.map((char) => ({
-          ...char,
-          index: start + char.offset,
-          line: lineIndex
-        }));
+        const indexedChars = run.chars.map((char) => {
+          const indexed = { ...char, index: start + char.offset, line: lineIndex };
+          if (!angle) return indexed;
+          const corner = rotateTextPoint(char.x, char.y, angle);
+          const opposite = rotateTextPoint(char.x + char.width, char.y + char.height, angle);
+          return {
+            ...indexed, angle,
+            x: Math.min(corner.x, opposite.x), y: Math.min(corner.y, opposite.y),
+            width: Math.abs(corner.x - opposite.x), height: Math.abs(corner.y - opposite.y)
+          };
+        });
         indexedChars.forEach((char) => chars.push(char));
         fullText += run.text;
         runs.push({
           ...run,
+          ...(angle ? {
+            left: Math.min(...indexedChars.map((char) => char.x)),
+            right: Math.max(...indexedChars.map((char) => char.x + char.width)),
+            top: Math.min(...indexedChars.map((char) => char.y)),
+            bottom: Math.max(...indexedChars.map((char) => char.y + char.height))
+          } : {}),
           line: lineIndex,
           start,
           end: fullText.length,
@@ -707,7 +730,8 @@ function buildTextPageModel(
         right: Math.max(...lineChars.map((item) => item.x + item.width)),
         start: lineStart,
         end: lineEnd,
-        line: lineIndex
+        line: lineIndex,
+        ...(angle ? { angle } : {})
       };
     })
     .filter((line) => line.text);
@@ -888,67 +912,6 @@ function isSpatiallyReliableTextModel(candidate: TextPageModel, reference: TextP
   return badChars / candidate.chars.length < 0.02;
 }
 
-function alignTextModelYToReference(candidate: TextPageModel, reference: TextPageModel): TextPageModel {
-  const lineDeltas = new Map<number, number>();
-
-  candidate.lines.forEach((candidateLine, index) => {
-    const referenceLine = findReferenceLineForAlignment(candidateLine, reference.lines, index);
-    if (!referenceLine) return;
-    const candidateCenter = (candidateLine.top + candidateLine.bottom) / 2;
-    const referenceCenter = (referenceLine.top + referenceLine.bottom) / 2;
-    lineDeltas.set(candidateLine.line, referenceCenter - candidateCenter);
-  });
-
-  if (!lineDeltas.size) return candidate;
-
-  const lines = candidate.lines.map((line) => {
-    const delta = lineDeltas.get(line.line) ?? 0;
-    return {
-      ...line,
-      top: line.top + delta,
-      bottom: line.bottom + delta
-    };
-  });
-  const chars = candidate.chars.map((char) => ({
-    ...char,
-    y: char.y + (lineDeltas.get(char.line) ?? 0)
-  }));
-  const runs = candidate.runs.map((run) => {
-    const delta = lineDeltas.get(run.line) ?? 0;
-    return {
-      ...run,
-      top: run.top + delta,
-      bottom: run.bottom + delta,
-      chars: run.chars.map((char) => ({
-        ...char,
-        y: char.y + delta
-      }))
-    };
-  });
-
-  return {
-    ...candidate,
-    chars,
-    lines,
-    runs,
-    words: buildTextWords(candidate.text, chars)
-  };
-}
-
-function findReferenceLineForAlignment(candidateLine: TextLine, referenceLines: TextLine[], index: number) {
-  const normalized = normalizeTextLineForAlignment(candidateLine.text);
-  if (normalized.length >= 12) {
-    const exact = referenceLines.find((line) => normalizeTextLineForAlignment(line.text) === normalized);
-    if (exact) return exact;
-  }
-
-  return referenceLines[index] ?? null;
-}
-
-function normalizeTextLineForAlignment(text: string) {
-  return text.replace(/\u0002/g, "").replace(/\s+/g, " ").trim().toLowerCase();
-}
-
 function getModelBounds(model: TextPageModel) {
   const visibleChars = model.chars.filter((char) => char.char.trim());
   if (!visibleChars.length) return null;
@@ -1008,6 +971,10 @@ function buildTextWords(text: string, chars: TextCharBox[]) {
     };
 
     lineChars.forEach((char) => {
+      const previous = current[current.length - 1];
+      if (previous && char.index > previous.index + 1 && /\s/.test(text.slice(previous.index + 1, char.index))) {
+        pushWord();
+      }
       if (isWordSelectionChar(char.char)) {
         current.push(char);
       } else {
@@ -1129,10 +1096,14 @@ function repairSelectionText(selection: TextSelectionState, lines: TextLine[] | 
 function hitTestTextChar(
   model: TextPageModel | null,
   point: { x: number; y: number },
-  affinity: "normal" | "start" | "forwardEnd" | "backwardEnd" = "normal"
+  affinity: "normal" | "start" | "forwardEnd" | "backwardEnd" = "normal",
+  angle?: number,
+  previousEnd?: number | null
 ) {
   if (!model?.chars.length) return null;
-  if (model.source === "pdfium") return hitTestPdfiumTextChar(model, point, affinity);
+  if (model.source === "pdfium" || model.lines.some((line) => line.angle)) {
+    return hitTestPdfiumTextChar(model, point, affinity, angle, previousEnd);
+  }
 
   const wordBoundary = hitTestTextWordBoundary(model, point, affinity);
   if (wordBoundary !== null) return wordBoundary;
@@ -1177,24 +1148,34 @@ function hitTestTextChar(
 function hitTestPdfiumTextChar(
   model: TextPageModel,
   point: { x: number; y: number },
-  affinity: "normal" | "start" | "forwardEnd" | "backwardEnd"
+  affinity: "normal" | "start" | "forwardEnd" | "backwardEnd",
+  angle?: number,
+  previousEnd?: number | null
 ) {
-  const line = pickPdfiumTextLineAtPoint(model, point);
+  const line = pickPdfiumTextLineAtPoint(model, point, angle, previousEnd);
   if (!line) return null;
 
+  const vertical = (line.angle ?? 0) % 180 !== 0;
+  const direction = (line.angle ?? 0) >= 180 ? -1 : 1;
+  const along = direction * (vertical ? point.y : point.x);
   const chars = model.chars
     .filter((char) => char.line === line.line && char.char.trim() && char.width > 0)
-    .sort((left, right) => left.x - right.x || left.index - right.index);
+    .map((char) => {
+      const position = vertical ? char.y : char.x;
+      const size = vertical ? char.height : char.width;
+      return { index: char.index, start: direction === 1 ? position : -position - size, size };
+    })
+    .sort((left, right) => left.start - right.start || left.index - right.index);
   if (!chars.length) return null;
 
   const first = chars[0];
   const last = chars[chars.length - 1];
-  if (point.x <= first.x) return first.index;
-  if (point.x >= last.x + last.width) return last.index + 1;
+  if (along <= first.start) return first.index;
+  if (along >= last.start + last.size) return last.index + 1;
 
-  const hit = chars.find((char) => point.x >= char.x && point.x <= char.x + char.width);
+  const hit = chars.find((char) => along >= char.start && along <= char.start + char.size);
   if (hit) {
-    const ratio = hit.width > 0 ? (point.x - hit.x) / hit.width : 0;
+    const ratio = hit.size > 0 ? (along - hit.start) / hit.size : 0;
     if (affinity === "start") return ratio > 0.5 ? hit.index + 1 : hit.index;
     if (affinity === "backwardEnd") return ratio > 0.5 ? hit.index + 1 : hit.index;
     return ratio >= 0.5 ? hit.index + 1 : hit.index;
@@ -1203,9 +1184,9 @@ function hitTestPdfiumTextChar(
   for (let index = 0; index < chars.length - 1; index += 1) {
     const current = chars[index];
     const next = chars[index + 1];
-    if (point.x > current.x + current.width && point.x < next.x) {
-      const middle = (current.x + current.width + next.x) / 2;
-      return point.x < middle ? current.index + 1 : next.index;
+    if (along > current.start + current.size && along < next.start) {
+      const middle = (current.start + current.size + next.start) / 2;
+      return along < middle ? current.index + 1 : next.index;
     }
   }
 
@@ -1292,42 +1273,56 @@ function pickTextLineAtPoint(model: TextPageModel, point: { x: number; y: number
     .sort((left, right) => left.distance - right.distance)[0]?.line ?? null;
 }
 
-function pickPdfiumTextLineAtPoint(model: TextPageModel, point: { x: number; y: number }) {
-  const lineStats = model.lines
+function pickPdfiumTextLineAtPoint(
+  model: TextPageModel,
+  point: { x: number; y: number },
+  angle?: number,
+  previousEnd?: number | null
+) {
+  const candidates = model.lines
+    .filter((line) => (angle === undefined || (line.angle ?? 0) === angle) && line.right > line.left && line.bottom > line.top)
     .map((line) => {
-      const chars = model.chars.filter((char) => char.line === line.line && char.char.trim() && char.width > 0 && char.height > 0);
-      if (!chars.length) return null;
-      const centers = chars.map((char) => char.y + char.height / 2).sort((left, right) => left - right);
+      const vertical = (line.angle ?? 0) % 180 !== 0;
+      const cross = vertical ? point.x : point.y;
+      const crossStart = vertical ? line.left : line.top;
+      const crossEnd = vertical ? line.right : line.bottom;
+      const along = vertical ? point.y : point.x;
+      const alongStart = vertical ? line.top : line.left;
+      const alongEnd = vertical ? line.bottom : line.right;
+      const alongGap = Math.max(0, alongStart - along, along - alongEnd);
+      const crossGap = Math.max(0, crossStart - cross, cross - crossEnd);
       return {
         line,
-        center: median(centers),
-        top: Math.min(...chars.map((char) => char.y)),
-        bottom: Math.max(...chars.map((char) => char.y + char.height)),
-        left: Math.min(...chars.map((char) => char.x)),
-        right: Math.max(...chars.map((char) => char.x + char.width))
+        alongStart,
+        alongEnd,
+        alongGap,
+        crossGap,
+        thickness: crossEnd - crossStart,
+        distance: Math.hypot(alongGap, crossGap),
+        centerDistance: Math.abs(cross - (crossStart + crossEnd) / 2)
       };
     })
-    .filter((item): item is NonNullable<typeof item> => Boolean(item))
-    .sort((left, right) => left.center - right.center);
+    .sort((left, right) =>
+      left.distance - right.distance || left.centerDistance - right.centerDistance || left.line.line - right.line.line
+    );
+  const nearest = candidates[0];
+  if (!nearest) return null;
+  if (previousEnd == null || nearest.distance === 0) return nearest.line;
 
-  if (!lineStats.length) return null;
+  const previous = candidates.find(({ line }) => line.start <= previousEnd && previousEnd <= line.end);
+  if (!previous) return nearest.line;
 
-  const charWidths = model.chars
-    .filter((char) => char.char.trim() && char.width > 0)
-    .map((char) => char.width);
-  const xSlop = Math.max(6, median(charWidths) * 1.5);
-  const xCandidates = lineStats.filter((line) => point.x >= line.left - xSlop && point.x <= line.right + xSlop);
-  const candidates = xCandidates.length ? xCandidates : lineStats;
-
-  return candidates
-    .map((line) => {
-      const insideY = point.y >= line.top && point.y <= line.bottom;
-      return {
-        line: line.line,
-        distance: insideY ? 0 : Math.abs(point.y - line.center)
-      };
-    })
-    .sort((left, right) => left.distance - right.distance || left.line.line - right.line.line)[0]?.line ?? null;
+  const sharesTextFlow = (candidate: typeof nearest) =>
+    candidate.alongStart < previous.alongEnd && candidate.alongEnd > previous.alongStart;
+  const inFlow = candidates.find(sharesTextFlow);
+  // A drag through the gutter should stay on nearby lines in its current column
+  // until it reaches the other column's text.
+  const target = !sharesTextFlow(nearest) && inFlow && inFlow.crossGap <= Math.max(8, previous.thickness * 1.5)
+    ? inFlow
+    : nearest;
+  const margin = Math.max(2, previous.thickness * 0.25);
+  if (sharesTextFlow(target) && previous.distance <= target.distance + margin) return previous.line;
+  return target.line;
 }
 
 function getLineFallbackHalfHeight(model: TextPageModel) {
@@ -1382,6 +1377,62 @@ function getNearestTextChar(chars: TextCharBox[], x: number) {
     .sort((left, right) => left.distance - right.distance || left.char.index - right.char.index)[0].char;
 }
 
+function buildSelectionLines(lines: TextLine[], mathUnits: MathSelectionUnit[]) {
+  const byLine = new Map<number, SelectionLine>();
+  const markers: SelectionLine[] = [];
+  const textRows: SelectionLine[] = [];
+  for (const { line, left, right, top, bottom, angle, text } of lines) {
+    if ((angle ?? 0) % 180 === 0 && right > left && bottom > top) {
+      const row = { line, left, right, top, bottom, limits: {} };
+      byLine.set(line, row);
+      if (/^[\p{N}*,†‡\s]{1,8}$/u.test(text)) markers.push(row);
+      else textRows.push(row);
+    }
+  }
+  const center = (row: SelectionLine) => (row.top + row.bottom) / 2;
+  for (const marker of markers) {
+    // PDF extraction can put raised reference numbers on a separate line.
+    const parent = textRows.find((row) => {
+      const height = row.bottom - row.top;
+      const raise = center(row) - center(marker);
+      return marker.bottom - marker.top <= height * 0.75 &&
+        marker.bottom > row.top && raise >= height * 0.2 && raise <= height * 0.65 &&
+        marker.left >= row.left - height && marker.right <= row.right + height;
+    });
+    if (parent) {
+      parent.top = Math.min(parent.top, marker.top);
+      parent.left = Math.min(parent.left, marker.left);
+      parent.right = Math.max(parent.right, marker.right);
+      byLine.set(marker.line, parent);
+    }
+  }
+  for (const unit of mathUnits) {
+    const row = byLine.get(unit.line);
+    if (unit.kind === "inline" && row) {
+      row.top = Math.min(row.top, unit.top);
+      row.bottom = Math.max(row.bottom, unit.bottom);
+    }
+  }
+
+  const rows = [...new Set(byLine.values())].sort((left, right) => center(left) - center(right));
+  // Only rows in the same horizontal text area should leave room for one another.
+  for (const [index, upper] of rows.entries()) {
+    for (let next = index + 1; next < rows.length; next += 1) {
+      const lower = rows[next];
+      if (upper.right <= lower.left || lower.right <= upper.left) continue;
+      const centerGap = center(lower) - center(upper);
+      const tallerHeight = Math.max(upper.bottom - upper.top, lower.bottom - lower.top);
+      if (centerGap < tallerHeight * 0.55) continue;
+      const separator = upper.bottom <= lower.top
+        ? (upper.bottom + lower.top) / 2
+        : (center(upper) + center(lower)) / 2;
+      upper.limits.bottom = Math.min(upper.limits.bottom ?? Infinity, separator);
+      lower.limits.top = Math.max(lower.limits.top ?? -Infinity, separator);
+    }
+  }
+  return byLine;
+}
+
 function buildTextSelectionGeometry(
   model: TextPageModel | null,
   startIndex: number,
@@ -1395,44 +1446,86 @@ function buildTextSelectionGeometry(
   const end = trimmedRange.end;
   if (end <= start) return null;
 
-  const selectedChars = model.chars.filter((char) => char.index >= start && char.index < end);
+  const inRange = (index: number) => index >= start && index < end;
+  const selectedMath = model.mathUnits?.filter((unit) => unit.indices.some(inRange)) ?? [];
+  const displays = selectedMath.filter((unit) => unit.kind === "display");
+  const formulaOnly = displays.some((unit) => start >= unit.start && end <= unit.end);
+  const extraIndices = new Set(selectedMath.flatMap((unit) => unit.indices));
+  const selectedChars = model.chars.filter((char) => (!formulaOnly && inRange(char.index)) || extraIndices.has(char.index));
   const visibleSelectedChars = selectedChars.filter((char) => char.char.trim());
   if (!visibleSelectedChars.length) return null;
-  const rectSource = visibleSelectedChars;
+  const displayIndices = new Set(displays.flatMap((unit) => unit.indices));
+  const inlineLines = new Map(selectedMath.filter((unit) => unit.kind === "inline")
+    .flatMap((unit) => unit.indices.map((index) => [index, unit.line] as const)));
+  const rectSource = visibleSelectedChars.filter((char) => !displayIndices.has(char.index)).map((char) => {
+    const sourceLine = inlineLines.get(char.index) ?? char.line;
+    const line = model.selectionLines?.get(sourceLine)?.line ?? sourceLine;
+    return line !== char.line ? { ...char, line } : char;
+  });
 
-  const rawRects = Array.from(new Set(rectSource.map((item) => item.line))).map((line) => {
+  const lineRects = Array.from(new Set(rectSource.map((item) => item.line))).map((line) => {
     const lineItems = rectSource.filter((item) => item.line === line);
-    const wholeLineItems = model.chars.filter((item) => item.line === line && item.char.trim() && item.height > 0);
-    const centerItems = wholeLineItems.length ? wholeLineItems : lineItems;
+    const row = model.selectionLines?.get(line);
     const left = Math.min(...lineItems.map((item) => item.x));
     const right = Math.max(...lineItems.map((item) => item.x + item.width));
-    const rawTop = Math.min(...lineItems.map((item) => item.y));
-    const rawBottom = Math.max(...lineItems.map((item) => item.y + item.height));
-    const heights = centerItems.map((item) => item.height).filter((height) => Number.isFinite(height) && height > 0);
-    const center = median(centerItems.map((item) => item.y + item.height / 2));
-    const visualHeight = model.source === "pdfium" ? Math.max(4, median(heights) * 1.08) : rawBottom - rawTop;
-    const top = model.source === "pdfium" ? center - visualHeight / 2 : rawTop;
-    const bottom = model.source === "pdfium" ? center + visualHeight / 2 : rawBottom;
-    const verticalPadding = model.source === "pdfium" ? Math.max(1, visualHeight * 0.08) : Math.max(2, (bottom - top) * 0.14);
+    const top = row?.top ?? Math.min(...lineItems.map((item) => item.y));
+    const bottom = row?.bottom ?? Math.max(...lineItems.map((item) => item.y + item.height));
+    const vertical = (lineItems[0].angle ?? 0) % 180 !== 0;
     return {
-      x: left / pageSize.width,
-      y: Math.max(0, top - verticalPadding) / pageSize.height,
-      width: (right - left) / pageSize.width,
-      height: (Math.min(pageSize.height, bottom + verticalPadding) - Math.max(0, top - verticalPadding)) / pageSize.height
+      index: Math.min(...lineItems.map((item) => item.index)),
+      overlay: {
+        x: left / pageSize.width,
+        width: (right - left) / pageSize.width,
+        y: top / pageSize.height,
+        height: (bottom - top) / pageSize.height,
+        vertical,
+        lineLimits: row && {
+          top: row.limits.top === undefined ? undefined : row.limits.top / pageSize.height,
+          bottom: row.limits.bottom === undefined ? undefined : row.limits.bottom / pageSize.height
+        }
+      }
     };
   });
-  const rects = tightenNormalizedSelectionRects(rawRects, pageSize);
-  const selectedText = buildSelectionTextFromModel(model, start, end);
-  if (!selectedText || !rects.length) return null;
+  const selectionRects = [
+    ...lineRects,
+    ...displays.map((unit) => ({
+      index: unit.start,
+      overlay: {
+        x: unit.left / pageSize.width,
+        y: unit.top / pageSize.height,
+        width: (unit.right - unit.left) / pageSize.width,
+        height: (unit.bottom - unit.top) / pageSize.height,
+        formula: true
+      }
+    }))
+  ].sort((left, right) => left.index - right.index);
+  const selectedText = selectedMath.length
+    ? buildMathSelectionText(model.text, visibleSelectedChars)
+    : buildSelectionTextFromModel(model, start, end);
+  if (!selectedText || !selectionRects.length) return null;
   return {
     text: selectedText,
-    rects,
+    overlayRects: selectionRects.map(({ overlay }) => overlay),
     range: {
-      start,
-      end,
+      start: Math.min(start, ...extraIndices),
+      end: Math.max(end, ...selectedMath.map((unit) => unit.end)),
       text: selectedText
     }
   };
+}
+
+function buildMathSelectionText(text: string, chars: TextCharBox[]) {
+  let copied = "";
+  let previous: TextCharBox | undefined;
+  for (const char of [...chars].sort((left, right) => left.index - right.index)) {
+    if (previous) {
+      const gap = text.slice(previous.index + previous.char.length, char.index);
+      copied += previous.line !== char.line ? "\n" : /^\s*$/u.test(gap) ? gap : " ";
+    }
+    copied += text.slice(char.index, char.index + char.char.length);
+    previous = char;
+  }
+  return normalizeCopiedTextLineBreaks(copied.replace(/[ \t]+/g, " "));
 }
 
 function buildCustomTextSelection(
@@ -1443,7 +1536,7 @@ function buildCustomTextSelection(
 ) {
   const selection = buildTextSelectionGeometry(model, startIndex, endIndex, pageSize);
   if (!selection) return null;
-  const firstRect = selection.rects[0];
+  const firstRect = selection.overlayRects[0];
   return {
     ...selection,
     toolbarPoint: {
@@ -1496,52 +1589,6 @@ function boundingAnnotationRect(rects: AnnotationRect[]): AnnotationRect {
   };
 }
 
-function expandAnnotationRects(rects: AnnotationRect[]): AnnotationRect[] {
-  if (rects.length === 0) return rects;
-
-  const indexedRects = rects.map((rect, index) => ({ rect, index }));
-  const sortedRects = [...indexedRects].sort((left, right) => {
-    const leftCenter = left.rect.y + left.rect.height / 2;
-    const rightCenter = right.rect.y + right.rect.height / 2;
-    return leftCenter - rightCenter || left.rect.x - right.rect.x;
-  });
-  const medianHeight = median(sortedRects.map(({ rect }) => rect.height).filter((height) => height > 0));
-  const joinGap = medianHeight * 0.86;
-  const expanded = new Array<AnnotationRect>(rects.length);
-
-  sortedRects.forEach(({ rect, index }, sortedIndex) => {
-    const verticalExtra = rect.height * 0.78;
-    const horizontalExtra = Math.min(0.004, rect.width * 0.02);
-    const x = Math.max(0, rect.x - horizontalExtra / 2);
-    let y = Math.max(0, rect.y - verticalExtra / 2);
-    const right = Math.min(1, rect.x + rect.width + horizontalExtra / 2);
-
-    let bottom = Math.min(1, rect.y + rect.height + verticalExtra / 2);
-    const previous = sortedRects[sortedIndex - 1]?.rect;
-    const next = sortedRects[sortedIndex + 1]?.rect;
-
-    if (previous) {
-      const previousBottom = previous.y + previous.height;
-      const gap = rect.y - previousBottom;
-      if (gap > 0 && gap <= joinGap) y = Math.max(0, previousBottom + gap / 2);
-    }
-    if (next) {
-      const currentBottom = rect.y + rect.height;
-      const gap = next.y - currentBottom;
-      if (gap > 0 && gap <= joinGap) bottom = Math.min(1, currentBottom + gap / 2);
-    }
-
-    expanded[index] = {
-      x,
-      y,
-      width: right - x,
-      height: bottom - y
-    };
-  });
-
-  return expanded;
-}
-
 function buildPdfiumNativeSelection(result: PdfiumTextSelectionResult, pageSize: { width: number; height: number }) {
   if (result.empty || !result.text?.trim() || !result.rects?.length) return null;
   const rawRects = result.rects.map((rect) => ({
@@ -1550,8 +1597,7 @@ function buildPdfiumNativeSelection(result: PdfiumTextSelectionResult, pageSize:
     width: rect.width / pageSize.width,
     height: rect.height / pageSize.height
   }));
-  const rects = tightenNormalizedSelectionRects(rawRects, pageSize);
-  const firstRect = rects[0];
+  const firstRect = rawRects[0];
   const selectedText = result.text.trim();
   const range =
     Number.isFinite(result.start) && Number.isFinite(result.end)
@@ -1563,34 +1609,13 @@ function buildPdfiumNativeSelection(result: PdfiumTextSelectionResult, pageSize:
       : undefined;
   return {
     text: selectedText,
-    rects,
+    overlayRects: rawRects,
     range,
     toolbarPoint: {
       left: pageSize.width * (firstRect.x + firstRect.width / 2),
       top: pageSize.height * firstRect.y
     }
   };
-}
-
-function tightenNormalizedSelectionRects(rects: AnnotationRect[], pageSize: { width: number; height: number }) {
-  if (rects.length <= 1) return rects;
-  const validHeights = rects
-    .map((rect) => rect.height * pageSize.height)
-    .filter((height) => Number.isFinite(height) && height > 0);
-  const medianHeight = median(validHeights);
-  if (!medianHeight) return rects;
-
-  return rects.map((rect) => {
-    const rawHeight = rect.height * pageSize.height;
-    const targetHeight = Math.max(4, Math.min(rawHeight, medianHeight * 0.86));
-    const targetHeightRatio = targetHeight / pageSize.height;
-    const center = rect.y + rect.height / 2;
-    return {
-      ...rect,
-      y: center - targetHeightRatio / 2,
-      height: targetHeightRatio
-    };
-  });
 }
 
 function snapTextSelectionRange(text: string, rawStart: number, rawEnd: number) {
@@ -1689,7 +1714,6 @@ function applyCanvasHighlights(
   cssSize: { width: number; height: number },
   pixelRatio: number,
   annotations: PaperAnnotation[],
-  textModel?: TextPageModel | null,
   backgroundCanvas?: HTMLCanvasElement | null
 ) {
   const highlightAnnotations = annotations.filter((annotation) => annotation.style === "highlight");
@@ -1708,7 +1732,7 @@ function applyCanvasHighlights(
     const [red, green, blue] = hexToRgb(highlightDisplayColor(annotation.color));
     const alpha = annotation.kind === "text" ? 0.66 : 0.72;
 
-    resolvedAnnotationRects(annotation, textModel ?? null, cssSize).forEach((rect) => {
+    annotationRects(annotation).forEach((rect) => {
       const left = Math.max(0, Math.floor(rect.x * cssSize.width * pixelRatio));
       const top = Math.max(0, Math.floor(rect.y * cssSize.height * pixelRatio));
       const right = Math.min(canvas.width, Math.ceil((rect.x + rect.width) * cssSize.width * pixelRatio));
@@ -2352,6 +2376,7 @@ export function App() {
 
     const rect = "rect" in geometry ? geometry.rect : geometry;
     const rects = "rect" in geometry ? geometry.rects : undefined;
+    const textSelectionRects = "rect" in geometry ? geometry.textSelectionRects : undefined;
     const annotationStyle = typeof style === "string" ? style : style.style ?? tool.style;
     const annotationKind = typeof style === "string" ? "area" : style.kind ?? "area";
     const textRange = typeof style === "string" ? undefined : style.textRange;
@@ -2362,6 +2387,7 @@ export function App() {
       page,
       rect,
       rects,
+      textSelectionRects,
       color: tool.color,
       style: annotationStyle,
       kind: annotationKind,
@@ -2428,7 +2454,6 @@ export function App() {
   };
 
   const addAssistantHistory = useCallback((draft: AssistantDraft, result: string, provider: NonNullable<AssistantDraft["provider"]>) => {
-    const hasPersonalKey = provider === "cloud" && Boolean(assistantSettings.apiKeys[assistantSettings.cloudProvider]?.trim());
     const item: AssistantHistoryItem = {
       id: crypto.randomUUID(),
       mode: draft.mode,
@@ -2437,12 +2462,11 @@ export function App() {
       question: draft.mode === "ask" ? draft.question.trim() : undefined,
       result,
       provider,
-      cloudProvider: provider === "cloud" ? assistantSettings.cloudProvider : undefined,
-      source: provider === "local" ? "local" : hasPersonalKey ? "personal" : "free",
+      source: provider === "local" ? "local" : "free",
       createdAt: new Date().toISOString()
     };
     setAssistantHistory((items) => [item, ...items].slice(0, 10));
-  }, [assistantSettings.apiKeys, assistantSettings.cloudProvider]);
+  }, []);
 
   const runAssistant = useCallback(async () => {
     if (!assistantDraft) return;
@@ -2481,7 +2505,6 @@ export function App() {
         current ? { ...current, status: "done", result, error: "", provider, notice: "" } : current
       );
       addAssistantHistory(assistantDraft, result, provider);
-      window.pdfReadingAssistant?.quota?.().then(setFreeQuota).catch(() => undefined);
     } catch (errorValue) {
       const message = localizeErrorMessage(appLanguage, getUserFacingErrorMessage(errorValue));
       if (assistantSettings.providerMode === "auto" && provider === "cloud" && assistantDraft.mode === "translate") {
@@ -2511,6 +2534,10 @@ export function App() {
       setAssistantDraft((current) =>
         current ? { ...current, status: "error", result: "", error: message, provider, notice: "" } : current
       );
+    } finally {
+      if (provider === "cloud") {
+        window.pdfReadingAssistant?.quota().then(setFreeQuota).catch(() => undefined);
+      }
     }
   }, [addAssistantHistory, appLanguage, assistantDraft, assistantSettings, t]);
 
@@ -2886,21 +2913,16 @@ export function App() {
                 setTextSelection(null);
               }}
               onHighlight={() => {
-                if (!textSelection.rects?.length) return;
-                const rects = expandAnnotationRects(textSelection.rects);
+                const rects = textSelection.rects;
+                if (!rects?.length) return;
                 addAnnotation(
                   textSelection.page,
                   {
                     rect: boundingAnnotationRect(rects),
-                    rects
+                    rects,
+                    textSelectionRects: textSelection.overlayRects
                   },
-                  textSelection.range
-                    ? {
-                        style: "highlight",
-                        kind: "text",
-                        textRange: textSelection.range
-                      }
-                    : "highlight"
+                  { style: "highlight", kind: "text", textRange: textSelection.range }
                 );
                 setTextSelection(null);
               }}
@@ -3011,10 +3033,8 @@ export function App() {
         <SettingsDialog
           freeQuota={freeQuota}
           language={appLanguage}
-          settings={assistantSettings}
           onClose={() => setSettingsOpen(false)}
           onLanguageChange={setAppLanguage}
-          onSettingsChange={setAssistantSettings}
         />
       )}
     </main>
@@ -3460,9 +3480,22 @@ function PdfPageView({
   const [colorPanelOpen, setColorPanelOpen] = useState(false);
   const [textModel, setTextModel] = useState<TextPageModel | null>(null);
   const [renderEngine, setRenderEngine] = useState<"pdfium" | "pdfjs" | "pdfjs-fallback" | "pending">("pending");
+  const selectionModel = useMemo(() => {
+    if (!textModel) return null;
+    const canvas = renderEngine !== "pending" ? canvasRef.current : null;
+    const mathUnits = collectMathSelectionUnits(textModel.chars.filter((char) => !char.angle), textModel.text, canvas
+      ? (area, minWidth) => findFractionBar(canvas, area, minWidth)
+      : undefined);
+    return { ...textModel, mathUnits, selectionLines: buildSelectionLines(textModel.lines, mathUnits) };
+  }, [textModel, renderEngine]);
+  const pageAnnotations = useMemo(
+    () => annotations.map((annotation) => resolveTextHighlight(annotation, selectionModel, pageSize)),
+    [annotations, selectionModel, pageSize]
+  );
   const [textSelectionDraft, setTextSelectionDraft] = useState<{ start: number; end: number } | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const textDragStartRef = useRef<number | null>(null);
+  const textDragAngleRef = useRef(0);
   const textDragEndRef = useRef<number | null>(null);
   const textDragStartPointRef = useRef<{ x: number; y: number } | null>(null);
   const textDragHasMovedRef = useRef(false);
@@ -3621,7 +3654,7 @@ function PdfPageView({
               source: "pdfium" as const
             }, 1 / renderPixelRatio)
           : null;
-        const shouldUseOcrModel = rawTextModel ? shouldTryOcrFallback(rawTextModel) : true;
+        const shouldUseOcrModel = !pdfiumTextModel || shouldTryOcrFallback(pdfiumTextModel);
 
         canvas.width = nextCanvas.width;
         canvas.height = nextCanvas.height;
@@ -3732,10 +3765,10 @@ function PdfPageView({
                   words: pdfiumModel.words?.length ? pdfiumModel.words : buildTextWords(pdfiumModel.text, pdfiumModel.chars),
                   source: "pdfium" as const
                 };
-                const alignedModel = alignTextModelYToReference(candidateModel, fallbackModel);
+                // Both engines report page coordinates. Matching by row number can move text with superscripts.
                 const nextModel =
-                  isReadableTextModel(alignedModel.text) && isSpatiallyReliableTextModel(alignedModel, fallbackModel)
-                    ? alignedModel
+                  isSpatiallyReliableTextModel(candidateModel, fallbackModel)
+                    ? candidateModel
                     : fallbackModel;
                 setTextModel(nextModel);
                 onTextModel(pageNumber, nextModel);
@@ -3786,8 +3819,8 @@ function PdfPageView({
 
     overlayContext.setTransform(1, 0, 0, 1, 0, 0);
     overlayContext.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
-    applyCanvasHighlights(overlayContext, pageSize, overlayPixelRatio, annotations, textModel, canvasRef.current);
-  }, [annotations, canvasPixelRatio, pageSize.height, pageSize.width, renderEngine, textModel]);
+    applyCanvasHighlights(overlayContext, pageSize, overlayPixelRatio, pageAnnotations, canvasRef.current);
+  }, [pageAnnotations, canvasPixelRatio, pageSize.height, pageSize.width, renderEngine]);
 
   useEffect(() => () => {
     if (textSelectionFrameRef.current !== null) cancelAnimationFrame(textSelectionFrameRef.current);
@@ -3823,6 +3856,14 @@ function PdfPageView({
     if (!isPdfiumTextSelectionResult(result)) return null;
     return buildPdfiumNativeSelection(result, pageSize);
   };
+
+  const selectionRects = tool.mode === "select"
+    ? textSelectionDraft
+      ? buildCustomTextSelection(selectionModel, textSelectionDraft.start, textSelectionDraft.end, pageSize)?.overlayRects
+      : textSelection?.overlayRects
+    : undefined;
+  const pendingAnnotation = pageAnnotations.find((annotation) => annotation.id === pendingAnnotationId);
+  const activeAnnotation = pageAnnotations.find((annotation) => annotation.id === activeAnnotationId);
 
   return (
     <div
@@ -3866,22 +3907,19 @@ function PdfPageView({
         className={`textLayer text-layer ${tool.mode === "select" ? "selectable" : ""}`}
         ref={textLayerRef}
         onPointerDown={(event) => {
-          if (tool.mode !== "select") return;
+          if (tool.mode !== "select" || event.button !== 0) return;
           event.preventDefault();
           event.stopPropagation();
           onClearSelection();
-          if (textSelection) {
-            onClearTextSelection();
-            return;
-          }
           const point = getPoint(event);
-          const start = hitTestTextChar(textModel, point, "start");
+          const start = displayMathAtPoint(selectionModel?.mathUnits ?? [], point)?.start ?? hitTestTextChar(textModel, point, "start");
           if (start === null) {
             onClearTextSelection();
             return;
           }
           event.currentTarget.setPointerCapture(event.pointerId);
           textDragStartRef.current = start;
+          textDragAngleRef.current = textModel?.lines.find((line) => line.start <= start && start <= line.end)?.angle ?? 0;
           textDragEndRef.current = start;
           textDragStartPointRef.current = point;
           textDragHasMovedRef.current = false;
@@ -3899,13 +3937,16 @@ function PdfPageView({
             if (dragDistance < 4) return;
             textDragHasMovedRef.current = true;
           }
-          const normalEnd = hitTestTextChar(textModel, point);
+          const angle = textDragAngleRef.current;
+          const normalEnd = hitTestTextChar(textModel, point, "normal", angle, textDragEndRef.current);
           const affinity = normalEnd !== null && normalEnd < textDragStartRef.current ? "backwardEnd" : "forwardEnd";
-          const end = hitTestTextChar(textModel, point, affinity);
+          const mathUnits = angle === 0 ? selectionModel?.mathUnits ?? [] : [];
+          const end = displayMathAtPoint(mathUnits, point)?.start ?? hitTestTextChar(textModel, point, affinity, angle, textDragEndRef.current);
           if (end !== null) {
             textDragEndRef.current = end;
-            if (Math.abs(end - textDragStartRef.current) > 0) {
-              updateTextSelectionDraft({ start: textDragStartRef.current, end });
+            const range = mathDragRange(mathUnits, textDragStartRef.current, end, startPoint, point);
+            if (range.end > range.start) {
+              updateTextSelectionDraft(range);
             }
           }
         }}
@@ -3917,9 +3958,13 @@ function PdfPageView({
           const bounds = event.currentTarget.getBoundingClientRect();
           const dragStart = textDragStartRef.current;
           const dragStartPoint = textDragStartPointRef.current;
-          const normalEnd = hitTestTextChar(textModel, point);
+          const angle = textDragAngleRef.current;
+          const normalEnd = hitTestTextChar(textModel, point, "normal", angle, textDragEndRef.current);
           const affinity = normalEnd !== null && normalEnd < textDragStartRef.current ? "backwardEnd" : "forwardEnd";
-          const end = hitTestTextChar(textModel, point, affinity) ?? textDragEndRef.current;
+          const mathUnits = angle === 0 ? selectionModel?.mathUnits ?? [] : [];
+          const end = displayMathAtPoint(mathUnits, point)?.start
+            ?? hitTestTextChar(textModel, point, affinity, angle, textDragEndRef.current)
+            ?? textDragEndRef.current;
           const didDrag = textDragHasMovedRef.current;
           textDragStartRef.current = null;
           textDragEndRef.current = null;
@@ -3935,7 +3980,8 @@ function PdfPageView({
             onClearTextSelection();
             return;
           }
-          const customSelection = end === null ? null : buildCustomTextSelection(textModel, dragStart, end, pageSize);
+          const range = end === null ? null : mathDragRange(mathUnits, dragStart, end, dragStartPoint, point);
+          const customSelection = range && buildCustomTextSelection(selectionModel, range.start, range.end, pageSize);
           const nativeSelection =
             customSelection === null && dragStartPoint ? await selectTextWithPdfium(dragStartPoint, point).catch(() => null) : null;
           const selection = customSelection ?? nativeSelection;
@@ -3947,7 +3993,8 @@ function PdfPageView({
           onTextSelection({
             text: selection.text,
             page: pageNumber,
-            rects: selection.rects,
+            rects: textSelectionAnnotationRects(selection.overlayRects, pageSize),
+            overlayRects: selection.overlayRects,
             range: selection.range,
             position: {
               left: bounds.left + selection.toolbarPoint.left,
@@ -3957,35 +4004,25 @@ function PdfPageView({
         }}
       />
       <div className="annotation-visual-layer">
-        {annotations.map((annotation) => (
-          <AnnotationVisual annotation={annotation} key={annotation.id} pageSize={pageSize} textModel={textModel} />
+        {pageAnnotations.map((annotation) => (
+          <AnnotationVisual annotation={annotation} key={annotation.id} pageSize={pageSize} />
         ))}
       </div>
-      {tool.mode === "select" && textSelectionDraft && (
+      {selectionRects?.length ? (
         <div className="custom-text-selection-layer">
-          {buildCustomTextSelection(
-            textModel,
-            textSelectionDraft.start,
-            textSelectionDraft.end,
-            pageSize
-          )?.rects.map((rect, index) => (
-            <div className="custom-text-selection" key={index} style={textSelectionRectToStyle(rect, pageSize)} />
-          ))}
-        </div>
-      )}
-      {tool.mode === "select" && !textSelectionDraft && textSelection?.rects?.length ? (
-        <div className="custom-text-selection-layer">
-          {textSelection.rects.map((rect, index) => (
-            <div className="custom-text-selection settled" key={index} style={textSelectionRectToStyle(rect, pageSize)} />
+          {textSelectionStyles(selectionRects, pageSize).map((style, index) => (
+            <div className="custom-text-selection" key={index} style={style} />
           ))}
         </div>
       ) : null}
       <div className="annotation-layer">
-        {getAnnotationClickOrder(annotations).map((annotation, orderIndex) => {
+        {getAnnotationClickOrder(pageAnnotations).map((annotation, orderIndex) => {
+          const rects = annotationRects(annotation);
           const noteIndex = noteOrder.findIndex((item) => item.id === annotation.id) + 1;
+          const active = activeAnnotationId === annotation.id;
           return (
             <button
-              className={`annotation-mark ${annotation.style} ${annotationRects(annotation).length > 1 ? "multi" : ""} ${activeAnnotationId === annotation.id ? "active" : ""}`}
+              className={`annotation-mark ${annotation.style} ${active ? "active" : ""}`}
               key={annotation.id}
               style={markStyle(annotation, pageSize, orderIndex)}
               onPointerDown={(event) => {
@@ -4001,37 +4038,48 @@ function PdfPageView({
               }}
               title={annotation.hasNote ? t("linkedNote", { index: noteIndex }) : t("annotationWithoutNote")}
             >
-              {annotation.hasNote && <span style={noteBadgeStyle(pageSize)}>{noteIndex}</span>}
+              {active && annotation.style === "highlight" && <HighlightOutline annotation={annotation} pageSize={pageSize} />}
+              {rects.map((rect, index) => (
+                <span
+                  className="annotation-hit-segment"
+                  key={index}
+                  style={segmentStyle(annotation, rect, pageSize)}
+                >
+                  {index === 0 && annotation.hasNote && (
+                    <span className="annotation-note-badge" style={noteBadgeStyle(pageSize)}>{noteIndex}</span>
+                  )}
+                </span>
+              ))}
             </button>
           );
         })}
-        {pendingAnnotationId && annotations.some((annotation) => annotation.id === pendingAnnotationId && !annotation.hasNote) && (
+        {pendingAnnotation && !pendingAnnotation.hasNote && (
           <button
             className="add-note-bubble"
-            style={bubbleStyle(annotations.find((annotation) => annotation.id === pendingAnnotationId), pageSize)}
+            style={bubbleStyle(pendingAnnotation, pageSize)}
             title={t("addNote")}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation();
-              onCreateNote(pendingAnnotationId);
+              onCreateNote(pendingAnnotation.id);
             }}
           >
             <MessageSquarePlus size={15} />
           </button>
         )}
-        {activeAnnotationId && annotations.some((annotation) => annotation.id === activeAnnotationId) && (
+        {activeAnnotation && (
           <div
             className="annotation-action-popover"
-            style={popoverStyle(annotations.find((annotation) => annotation.id === activeAnnotationId), pageSize)}
+            style={popoverStyle(activeAnnotation, pageSize)}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
           >
             <div className="annotation-action-row">
-              <button title={t("addOrOpenNote")} onClick={() => onCreateNote(activeAnnotationId)}>
+              <button title={t("addOrOpenNote")} onClick={() => onCreateNote(activeAnnotation.id)}>
                 <MessageSquarePlus size={15} />
                 {t("note")}
               </button>
-              <button className="danger" title={t("deleteAnnotation")} onClick={() => onDeleteAnnotation(activeAnnotationId)}>
+              <button className="danger" title={t("deleteAnnotation")} onClick={() => onDeleteAnnotation(activeAnnotation.id)}>
                 <Trash2 size={15} />
                 {t("delete")}
               </button>
@@ -4043,15 +4091,14 @@ function PdfPageView({
             {colorPanelOpen && (
               <div className="annotation-color-row" aria-label={t("changeColor")}>
                 {toolColors.map((color) => {
-                  const currentColor = annotations.find((annotation) => annotation.id === activeAnnotationId)?.color;
                   return (
                     <button
-                      className={`annotation-color-swatch ${currentColor === color ? "active" : ""}`}
+                      className={`annotation-color-swatch ${activeAnnotation.color === color ? "active" : ""}`}
                       key={color}
                       style={{ "--swatch-color": color } as CSSProperties}
                       title={t("changeColor")}
                       onClick={() => {
-                        onChangeAnnotationColor(activeAnnotationId, color);
+                        onChangeAnnotationColor(activeAnnotation.id, color);
                         setColorPanelOpen(false);
                       }}
                     />
@@ -4069,17 +4116,86 @@ function PdfPageView({
   );
 }
 
-function AnnotationVisual({
+function HighlightOutline({
   annotation,
-  pageSize,
-  textModel
+  pageSize
 }: {
   annotation: PaperAnnotation;
   pageSize: { width: number; height: number };
-  textModel?: TextPageModel | null;
+}) {
+  const maskId = useId();
+  const padding = 3;
+  const stroke = 2;
+  const outset = padding + stroke;
+  const bounds = rectToStyle(annotation.rect, pageSize);
+  const width = bounds.width + 2 * outset;
+  const height = bounds.height + 2 * outset;
+  const boxes = annotationRects(annotation)
+    .filter((rect) => rect.width > 0 && rect.height > 0)
+    .map((rect) => {
+      const box = rectToStyle(rect, pageSize);
+      const left = box.left - bounds.left;
+      const top = box.top - bounds.top;
+      return { left, right: left + box.width, top, bottom: top + box.height, height: box.height };
+    })
+    .sort((left, right) => left.top - right.top);
+  const padded = boxes.map(({ left, right, top, bottom }) => ({
+    left: left - padding,
+    right: right + padding,
+    top: top - padding,
+    bottom: bottom + padding
+  }));
+
+  // Join nearby rows where their text spans overlap horizontally.
+  for (const [index, upper] of boxes.entries()) {
+    for (let next = index + 1; next < boxes.length; next += 1) {
+      const lower = boxes[next];
+      const gap = lower.top - upper.bottom;
+      if (gap > Math.max(2 * outset, upper.height / 2)) break;
+      const horizontalOverlap = Math.min(upper.right, lower.right) - Math.max(upper.left, lower.left);
+      if (gap <= 0 || gap > Math.max(2 * outset, Math.min(upper.height, lower.height) / 2) || horizontalOverlap <= 0) continue;
+
+      const middle = upper.bottom + gap / 2;
+      padded[index].bottom = Math.max(padded[index].bottom, middle);
+      padded[next].top = Math.min(padded[next].top, middle);
+    }
+  }
+
+  // Punch out the union of the padded boxes so shared edges stay transparent.
+  const path = (extra: number) => padded.map(({ left, right, top, bottom }) =>
+    `M ${left - extra} ${top - extra} H ${right + extra} V ${bottom + extra} H ${left - extra} Z`
+  ).join(" ");
+
+  return (
+    <svg
+      className="highlight-outline"
+      aria-hidden="true"
+      focusable="false"
+      width={width}
+      height={height}
+      viewBox={`${-outset} ${-outset} ${width} ${height}`}
+      style={{ left: -outset, top: -outset }}
+    >
+      <defs>
+        <mask id={maskId} maskUnits="userSpaceOnUse" x={-outset} y={-outset} width={width} height={height}>
+          <rect x={-outset} y={-outset} width={width} height={height} fill="white" />
+          <path d={path(0)} fill="black" />
+        </mask>
+      </defs>
+      <path d={path(stroke)} fill="currentColor" mask={`url(#${maskId})`} />
+    </svg>
+  );
+}
+
+function AnnotationVisual({
+  annotation,
+  pageSize
+}: {
+  annotation: PaperAnnotation;
+  pageSize: { width: number; height: number };
 }) {
   if (annotation.style === "highlight") return null;
-  const rects = resolvedAnnotationRects(annotation, textModel ?? null, pageSize);
+  const rects = annotationRects(annotation);
   if (!rects.length) return null;
   const bounds = boundingAnnotationRect(rects);
 
@@ -4425,17 +4541,13 @@ function TextSelectionToolbar({
 function SettingsDialog({
   freeQuota,
   language,
-  settings,
   onClose,
-  onLanguageChange,
-  onSettingsChange
+  onLanguageChange
 }: {
   freeQuota: FreeQuota | null;
   language: AppLanguage;
-  settings: AssistantSettings;
   onClose: () => void;
   onLanguageChange: (language: AppLanguage) => void;
-  onSettingsChange: (settings: AssistantSettings) => void;
 }) {
   const theme: AppTheme = "default";
   const t = useUiText();
@@ -4457,16 +4569,6 @@ function SettingsDialog({
       active = false;
     };
   }, []);
-
-  const updateApiKey = (provider: CloudProvider, value: string) => {
-    onSettingsChange({
-      ...settings,
-      apiKeys: {
-        ...settings.apiKeys,
-        [provider]: value
-      }
-    });
-  };
 
   const handleChangeDataDirectory = async () => {
     try {
@@ -4541,8 +4643,8 @@ function SettingsDialog({
             <h3>{t("dataDirectory")}</h3>
             <span>{t("dataDirectoryDescription")}</span>
           </div>
-          <div className="api-key-row">
-            <div className="api-key-heading">
+          <div className="settings-card">
+            <div className="settings-card-heading">
               <strong>{t("currentLocation")}</strong>
               <span className={dataDirectory?.usingCustom ? "set" : ""}>{dataDirectory?.usingCustom ? t("usingCustomLocation") : t("usingDefaultLocation")}</span>
             </div>
@@ -4563,11 +4665,11 @@ function SettingsDialog({
 
         <div className="settings-section">
           <div className="settings-section-title">
-            <h3>{t("api")}</h3>
-            <span>{t("apiDescription")}</span>
+            <h3>{t("aiAssistant")}</h3>
+            <span>{t("freeQuotaDescription")}</span>
           </div>
-          <div className="api-key-row">
-            <div className="api-key-heading">
+          <div className="settings-card">
+            <div className="settings-card-heading">
               <strong>{t("freeQuota")}</strong>
               <span className={freeQuota ? "set" : ""}>
                 {freeQuota
@@ -4575,33 +4677,6 @@ function SettingsDialog({
                   : t("freeQuotaUnavailable")}
               </span>
             </div>
-            <span className="api-key-description">{t("defaultFreeModel")}</span>
-          </div>
-          <div className="api-key-list">
-            {Object.entries(cloudProviderPresets).map(([provider, preset]) => {
-              const typedProvider = provider as CloudProvider;
-              const value = settings.apiKeys[typedProvider] ?? "";
-              const isSet = Boolean(value.trim());
-              return (
-                <div className="api-key-row" key={provider}>
-                  <div className="api-key-heading">
-                    <strong>{preset.label}</strong>
-                    <span className={isSet ? "set" : ""}>{isSet ? t("configured") : t("notConfigured")}</span>
-                  </div>
-                  <div className="api-key-control">
-                    <input
-                      type="password"
-                      value={value}
-                      placeholder={t("apiKeyPlaceholder", { provider: preset.label })}
-                      onChange={(event) => updateApiKey(typedProvider, event.target.value)}
-                    />
-                    <button disabled={!isSet} onClick={() => updateApiKey(typedProvider, "")}>
-                      {t("clear")}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
           </div>
         </div>
       </section>
@@ -4656,9 +4731,11 @@ function AiPanel({
     onChange({ ...assistantDraft, mode, status: "idle", result: "", error: "", provider: null });
   const runDisabled = assistantDraft.status === "loading" || (assistantDraft.mode === "ask" && !assistantDraft.question.trim());
   const isAskMode = assistantDraft.mode === "ask";
-  const showCloudSettings = isAskMode || settings.providerMode !== "local";
-  const selectedProvider = cloudProviderPresets[settings.cloudProvider];
-  const hasPersonalKey = Boolean(settings.apiKeys[settings.cloudProvider]?.trim());
+  const idleHint = isAskMode
+    ? t("askModelHint")
+    : settings.providerMode === "auto"
+      ? t("autoModelHint")
+      : settings.providerMode === "cloud" ? t("freeModelHint") : "";
 
   return (
     <div className="ai-panel">
@@ -4682,8 +4759,8 @@ function AiPanel({
           onChange={(event) => onChange({ ...assistantDraft, question: event.target.value })}
         />
       )}
-      <section className="ai-settings">
-        {!isAskMode && (
+      {!isAskMode && (
+        <section className="ai-settings">
           <label>
             <span>{t("mode")}</span>
             <select
@@ -4695,23 +4772,8 @@ function AiPanel({
               <option value="local">{t("local")}</option>
             </select>
           </label>
-        )}
-        {showCloudSettings && (
-          <label>
-            <span>{t("model")}</span>
-            <select
-              value={settings.cloudProvider}
-              onChange={(event) => onSettingsChange({ ...settings, cloudProvider: event.target.value as CloudProvider })}
-            >
-              {Object.entries(cloudProviderPresets).map(([provider, preset]) => (
-                <option key={provider} value={provider}>
-                  {preset.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-      </section>
+        </section>
+      )}
       <button className="ai-run-button" disabled={runDisabled} onClick={onRun}>
         {assistantDraft.status === "loading" ? t("processing") : assistantDraft.mode === "translate" ? t("translate") : t("ask")}
       </button>
@@ -4725,15 +4787,7 @@ function AiPanel({
           <p>{assistantDraft.error}</p>
         ) : assistantDraft.result ? (
           <pre>{assistantDraft.result}</pre>
-        ) : (
-          <p>
-            {!hasPersonalKey
-              ? t("freeModelHint", { provider: selectedProvider.label })
-              : assistantDraft.mode === "translate"
-                ? t("autoModelHint", { provider: selectedProvider.label })
-                : t("askModelHint", { provider: selectedProvider.label })}
-          </p>
-        )}
+        ) : idleHint ? <p>{idleHint}</p> : null}
       </div>
       {historyList}
     </div>
@@ -4742,8 +4796,9 @@ function AiPanel({
 
 function assistantHistorySourceLabel(item: AssistantHistoryItem, t: (key: string, params?: TranslationParams) => string) {
   if (item.source === "local") return t("localSource");
-  const provider = item.cloudProvider ? cloudProviderPresets[item.cloudProvider]?.label : "Qwen";
-  return `${provider} / ${item.source === "personal" ? t("ownApi") : t("freeQuotaSource")}`;
+  if (item.source !== "personal") return t("freeQuotaSource");
+  const provider = item.cloudProvider && cloudProviderPresets[item.cloudProvider]?.label;
+  return provider ? `${provider} / ${t("ownApi")}` : t("ownApi");
 }
 
 function assistantHistoryTime(item: AssistantHistoryItem, language: AppLanguage) {
@@ -5068,12 +5123,35 @@ function annotationRects(annotation: PaperAnnotation) {
   return annotation.rects?.length ? annotation.rects : [annotation.rect];
 }
 
-function resolvedAnnotationRects(
+function resolveTextHighlight(
   annotation: PaperAnnotation,
-  _textModel: TextPageModel | null,
-  _pageSize: { width: number; height: number }
+  textModel: TextPageModel | null,
+  pageSize: { width: number; height: number }
 ) {
-  return annotationRects(annotation);
+  if (annotation.style !== "highlight" || annotation.kind !== "text") return annotation;
+
+  let overlayRects = annotation.textSelectionRects;
+  if (!overlayRects?.length) {
+    const range = annotation.textRange;
+    if (!textModel || !range?.text) return annotation;
+    const selection = buildTextSelectionGeometry(textModel, range.start, range.end, pageSize);
+    if (selection?.text !== range.text) return annotation;
+
+    // Older annotations may have offsets from a different text extraction or page rotation.
+    const savedRects = annotationRects(annotation);
+    const overlaps = (left: AnnotationRect, right: AnnotationRect) => (
+      Math.min(left.x + left.width, right.x + right.width) - Math.max(left.x, right.x) >= Math.min(left.width, right.width) / 2 &&
+      Math.min(left.y + left.height, right.y + right.height) - Math.max(left.y, right.y) >= Math.min(left.height, right.height) / 2
+    );
+    if (
+      !savedRects.every((saved) => selection.overlayRects.some((rect) => overlaps(saved, rect))) ||
+      !selection.overlayRects.every((rect) => savedRects.some((saved) => overlaps(saved, rect)))
+    ) return annotation;
+    overlayRects = selection.overlayRects;
+  }
+
+  const rects = textSelectionAnnotationRects(overlayRects, pageSize);
+  return { ...annotation, rect: boundingAnnotationRect(rects), rects };
 }
 
 function annotationAnchorRect(annotation: PaperAnnotation, edge: "start" | "end") {
@@ -5081,19 +5159,75 @@ function annotationAnchorRect(annotation: PaperAnnotation, edge: "start" | "end"
   return edge === "end" ? rects[rects.length - 1] : rects[0];
 }
 
-function textSelectionRectToStyle(rect: AnnotationRect, pageSize: { width: number; height: number }) {
-  const top = rect.y * pageSize.height;
-  const height = rect.height * pageSize.height;
-  const center = top + height / 2;
-  const targetHeight = Math.max(height * 1.05, 19);
-  const visualTop = Math.max(0, center - targetHeight / 2);
-  const visualBottom = Math.min(pageSize.height, center + targetHeight / 2);
-  return {
-    left: rect.x * pageSize.width,
-    top: visualTop,
-    width: rect.width * pageSize.width,
-    height: visualBottom - visualTop
-  };
+function textSelectionStyles(rects: TextSelectionOverlayRect[], pageSize: { width: number; height: number }) {
+  const styles = rects.map((rect, index) => ({ ...rect, ...rectToStyle(rect, pageSize), index }));
+  const exactStyles = styles.filter((rect) => rect.formula || rect.vertical);
+  const alignedStyles = styles.flatMap(({ lineLimits, left, top, width, height, index }) => {
+    if (!lineLimits) return [];
+    const center = top + height / 2;
+    const minTop = lineLimits.top === undefined ? 0 : Math.max(0, lineLimits.top * pageSize.height + 1);
+    const maxBottom = lineLimits.bottom === undefined ? pageSize.height : Math.min(pageSize.height, lineLimits.bottom * pageSize.height - 1);
+    const halfHeight = Math.max(0, Math.min(Math.max(height * 1.1, 14) / 2, center - minTop, maxBottom - center));
+    return [{ left, top: center - halfHeight, width, height: halfHeight * 2, index }];
+  });
+  const boxes = styles.filter((rect) => !rect.formula && !rect.vertical && !rect.lineLimits)
+    .map((box) => ({ ...box, center: box.top + box.height / 2 }))
+    .sort((left, right) => left.center - right.center);
+  const rows: Array<{ top: number; bottom: number; center: number; spans: Array<{ left: number; width: number; index: number }> }> = [];
+  for (const { left, top, width, height, center, punctuation, index } of boxes) {
+    const bottom = top + height;
+    const row = rows[rows.length - 1];
+    if (row) {
+      const rowHeight = row.bottom - row.top;
+      const overlap = Math.min(row.bottom, bottom) - Math.max(row.top, top);
+      const shortHeight = Math.min(rowHeight, height);
+      const horizontalGaps = row.spans.map((span) => Math.max(span.left - left - width, left - span.left - span.width));
+      // A comma can be split off near the baseline, even inside the row's horizontal bounds.
+      const punctuationSpan = punctuation && overlap > 0
+        ? row.spans[horizontalGaps.findIndex((gap) => gap <= rowHeight / 3)]
+        : undefined;
+      if (punctuationSpan || (overlap >= shortHeight / 2 && horizontalGaps.every((gap) => gap >= 0))) {
+        row.top = Math.min(row.top, top);
+        row.bottom = Math.max(row.bottom, bottom);
+        row.center = (row.top + row.bottom) / 2;
+        if (punctuationSpan) {
+          const right = Math.max(punctuationSpan.left + punctuationSpan.width, left + width);
+          punctuationSpan.left = Math.min(punctuationSpan.left, left);
+          punctuationSpan.width = right - punctuationSpan.left;
+        } else {
+          row.spans.push({ left, width, index });
+        }
+        continue;
+      }
+    }
+    rows.push({ top, bottom, center, spans: [{ left, width, index }] });
+  }
+
+  const separators = rows.slice(1).map((lower, index) => {
+    const upper = rows[index];
+    const middle = upper.bottom <= lower.top ? (upper.bottom + lower.top) / 2 : (upper.center + lower.center) / 2;
+    const halfGap = Math.min(1, (lower.center - upper.center) / 4);
+    return { upperBottom: middle - halfGap, lowerTop: middle + halfGap };
+  });
+
+  const lineStyles = rows.flatMap((row, index) => {
+    const halfHeight = Math.max((row.bottom - row.top) * 1.1, 14) / 2;
+    const top = Math.max(0, separators[index - 1]?.lowerTop ?? 0, row.center - halfHeight);
+    const bottom = Math.min(pageSize.height, separators[index]?.upperBottom ?? pageSize.height, row.center + halfHeight);
+    return row.spans.map((span) => ({ ...span, top, height: Math.max(0, bottom - top) }));
+  });
+  return [...alignedStyles, ...lineStyles, ...exactStyles]
+    .sort((left, right) => left.index - right.index)
+    .map(({ left, top, width, height }) => ({ left, top, width, height }));
+}
+
+function textSelectionAnnotationRects(rects: TextSelectionOverlayRect[], pageSize: { width: number; height: number }): AnnotationRect[] {
+  return textSelectionStyles(rects, pageSize).map(({ left, top, width, height }) => ({
+    x: left / pageSize.width,
+    y: top / pageSize.height,
+    width: width / pageSize.width,
+    height: height / pageSize.height
+  }));
 }
 
 function highlightDisplayColor(color: string) {
@@ -5135,8 +5269,7 @@ function getAnnotationClickOrder(annotations: PaperAnnotation[]) {
 }
 
 function annotationClickArea(annotation: PaperAnnotation) {
-  const rect = annotation.rect;
-  return Math.max(0, rect.width) * Math.max(0, rect.height);
+  return annotationRects(annotation).reduce((area, rect) => area + Math.max(0, rect.width) * Math.max(0, rect.height), 0);
 }
 
 function segmentStyleForRect(
