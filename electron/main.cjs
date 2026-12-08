@@ -212,7 +212,7 @@ function createSplashWindow() {
     alwaysOnTop: true,
     title: "Mutsumi",
     icon: iconPath(),
-    backgroundColor: "#f8faf4",
+    backgroundColor: "#ffffff",
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -232,14 +232,14 @@ function createSplashWindow() {
             height: 100%;
             margin: 0;
             overflow: hidden;
-            background: #f8faf4;
-            color: #26312d;
+            background: #fff;
+            color: #1f1f1f;
             font-family: Inter, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
           }
           body {
             display: grid;
             place-items: center;
-            border: 1px solid rgba(89, 103, 96, 0.22);
+            border: 1px solid #e5e5e5;
           }
           .wrap {
             width: 100%;
@@ -255,7 +255,7 @@ function createSplashWindow() {
             display: grid;
             place-items: center;
             border-radius: 10px;
-            background: #e6efe7;
+            background: #f8f8f8;
             overflow: hidden;
           }
           .mark img {
@@ -271,14 +271,14 @@ function createSplashWindow() {
           span {
             display: block;
             font-size: 12px;
-            color: #6b7670;
+            color: #616161;
           }
           .bar {
             grid-column: 1 / -1;
             height: 3px;
             overflow: hidden;
             border-radius: 999px;
-            background: #dbe3dc;
+            background: #e5e5e5;
           }
           .bar::before {
             content: "";
@@ -286,7 +286,7 @@ function createSplashWindow() {
             width: 38%;
             height: 100%;
             border-radius: inherit;
-            background: #5f9d78;
+            background: #005fb8;
             animation: load 1.1s ease-in-out infinite;
           }
           @keyframes load {
@@ -321,7 +321,7 @@ function createWindow() {
     show: false,
     title: "Mutsumi",
     icon: iconPath(),
-    backgroundColor: "#eef1ec",
+    backgroundColor: "#ffffff",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,

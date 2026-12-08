@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Mutsumi</title>
+    <script>
+      try {
+        document.documentElement.dataset.theme = localStorage.getItem("mutsumi:app-theme") || "default";
+      } catch {
+        document.documentElement.dataset.theme = "default";
+      }
+    </script>
+    <link rel="stylesheet" href="/src/themes.css" />
     <style>
       html,
       body,
@@ -14,7 +22,7 @@
       }
 
       body {
-        background: #eef1ec;
+        background: var(--surface);
       }
 
       .boot-shell {
@@ -26,18 +34,19 @@
         grid-template-rows: 48px 1fr;
         gap: 12px;
         font-family: Inter, "Segoe UI", system-ui, sans-serif;
-        color: #38423d;
+        color: var(--text);
       }
 
       .boot-toolbar,
       .boot-panel,
       .boot-page {
-        background: rgba(255, 255, 255, 0.74);
-        border: 1px solid rgba(92, 105, 98, 0.18);
+        background: var(--pdf-paper);
+        border: 1px solid var(--border);
       }
 
       .boot-toolbar {
         border-radius: 8px;
+        background: var(--chrome);
       }
 
       .boot-body {
@@ -49,6 +58,7 @@
 
       .boot-panel {
         border-radius: 8px;
+        background: var(--chrome);
       }
 
       .boot-reader {
@@ -61,7 +71,6 @@
         width: min(58vw, 690px);
         aspect-ratio: 0.775;
         border-radius: 4px;
-        box-shadow: 0 18px 44px rgba(49, 57, 54, 0.12);
       }
     </style>
   </head>

@@ -127,11 +127,25 @@ type AnnotationGeometry = {
   textSelectionRects?: TextSelectionOverlayRect[];
 };
 
-type AppTheme = "default";
+const appThemes = [
+  { id: "default", label: "defaultTheme" },
+  { id: "rose", label: "roseTheme" },
+  { id: "summer-night", label: "summerNightTheme" },
+  { id: "morning-gold", label: "morningGoldTheme" },
+  { id: "pine", label: "pineTheme" }
+] as const;
+
+type AppTheme = (typeof appThemes)[number]["id"];
 type AppLanguage = "zh" | "en";
 type FreeQuota = { month: string; used: number; limit: number; remaining: number };
 
 const appLanguageStorageKey = "mutsumi:app-language";
+const appThemeStorageKey = "mutsumi:app-theme";
+
+function loadAppTheme(): AppTheme {
+  const saved = document.documentElement.dataset.theme;
+  return appThemes.find(({ id }) => id === saved)?.id ?? "default";
+}
 
 function loadAppLanguage(): AppLanguage {
   const saved = window.localStorage.getItem(appLanguageStorageKey);
@@ -203,11 +217,13 @@ const englishTranslations: Record<string, string> = {
   copy: "Copy",
   translate: "Translate",
   ask: "Ask",
-  localPreferences: "Local preferences and AI quota",
   closeSettings: "Close settings",
   theme: "Theme",
-  defaultThemeOnly: "Only the default theme is currently available",
-  defaultTheme: "Default",
+  defaultTheme: "Default (Light)",
+  roseTheme: "Freshwater Rose",
+  summerNightTheme: "Cool Summer Night",
+  morningGoldTheme: "Golden Morning Mist",
+  pineTheme: "Mountain Pine",
   language: "Language",
   chooseLanguage: "Choose the interface language",
   interfaceLanguage: "Interface language",
@@ -277,16 +293,17 @@ const chineseTranslations: Record<string, string> = {
   toggleToolsPanel: "切换功能栏", thumbnails: "缩略图", searchDocument: "文内搜索", translateAndAsk: "翻译与提问",
   toggleNotesPanel: "切换注释栏", page: "第 {page} 页", pageNotes: "第 {page} 页注释", itemCount: "{count} 条",
   noteHint: "标注后点击右下角小图标，在这里新建注释", deleteNote: "删除注释",
-  notePlaceholder: "像写在纸页旁边一样记录你的理解、疑问或推导", openPdfHeading: "打开一篇PDF开始阅读",
-  openPdfDescription: "支持拖拽到窗口，也可以从本地选择文件", choosePdf: "选择 PDF", loading: "正在加载...",
+  notePlaceholder: "像写在纸页旁边一样记录你的理解、疑问或推导", openPdfHeading: "打开一篇PDF",
+  openPdfDescription: "支持拖拽到窗口，也可以从本地选择", choosePdf: "选择文件", loading: "正在加载...",
   linkedNote: "对应右侧第 {index} 条注释", annotationWithoutNote: "未添加注释的标注", addNote: "添加注释",
   addOrOpenNote: "添加或打开注释", note: "注释", deleteAnnotation: "删除标注", delete: "删除", changeColor: "更改颜色",
   openNoteSheet: "打开笔记纸", manageNoteSheets: "管理笔记纸", currentPageSheets: "当前页笔记纸", allNoteSheets: "全部笔记纸",
   noteSheetManager: "笔记纸管理", noteSheetManagerDescription: "查看和编辑当前文档中的所有笔记纸", noteSheetDetail: "笔记纸详情",
   noNoteSheets: "还没有笔记纸", jumpToNoteSheet: "跳转到页面", noteSheetUpdated: "更新于 {time}", collapseNoteSheet: "收起笔记纸",
   emptyNoteSheet: "还没有笔记纸。点击添加，记录推导、代码或公式", resizeNoteSheet: "拖拽调整笔记纸高度",
-  deleteNoteSheet: "删除笔记纸", copy: "复制", translate: "翻译", ask: "提问", localPreferences: "本机偏好与 AI 额度",
-  closeSettings: "关闭设置", theme: "主题", defaultThemeOnly: "当前仅支持默认主题", defaultTheme: "默认", language: "语言",
+  deleteNoteSheet: "删除笔记纸", copy: "复制", translate: "翻译", ask: "提问",
+  closeSettings: "关闭设置", theme: "主题", defaultTheme: "默认（浅色）", roseTheme: "淡水玫瑰",
+  summerNightTheme: "夏夜冷梦", morningGoldTheme: "晨雾凝金", pineTheme: "青山松柏", language: "语言",
   chooseLanguage: "选择界面语言", interfaceLanguage: "界面语言", aiAssistant: "AI 助手", freeQuotaDescription: "云端翻译和提问使用此额度",
   freeQuota: "免费额度", freeQuotaRemaining: "本月剩余 {remaining} / {limit} 次", freeQuotaUnavailable: "暂不可用",
   dataDirectory: "数据目录",
@@ -1954,6 +1971,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sheetManagerOpen, setSheetManagerOpen] = useState(false);
   const [appLanguage, setAppLanguage] = useState<AppLanguage>(loadAppLanguage);
+  const [appTheme, setAppTheme] = useState<AppTheme>(loadAppTheme);
   const t = useCallback((key: string, params?: TranslationParams) => translate(appLanguage, key, params), [appLanguage]);
   const [tool, setTool] = useState<AnnotationTool>(defaultTool);
   const [annotations, setAnnotations] = useState<PaperAnnotation[]>([]);
@@ -1990,6 +2008,15 @@ export function App() {
     storage.saveDocument(snapshot);
     saveSnapshotRef.current = null;
   }, []);
+
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = appTheme;
+    try {
+      window.localStorage.setItem(appThemeStorageKey, appTheme);
+    } catch {
+      // The selected theme can still apply for this session.
+    }
+  }, [appTheme]);
 
   useEffect(() => {
     window.localStorage.setItem(appLanguageStorageKey, appLanguage);
@@ -3112,8 +3139,10 @@ export function App() {
         <SettingsDialog
           freeQuota={freeQuota}
           language={appLanguage}
+          theme={appTheme}
           onClose={() => setSettingsOpen(false)}
           onLanguageChange={setAppLanguage}
+          onThemeChange={setAppTheme}
         />
       )}
     </main>
@@ -4623,15 +4652,18 @@ function TextSelectionToolbar({
 function SettingsDialog({
   freeQuota,
   language,
+  theme,
   onClose,
-  onLanguageChange
+  onLanguageChange,
+  onThemeChange
 }: {
   freeQuota: FreeQuota | null;
   language: AppLanguage;
+  theme: AppTheme;
   onClose: () => void;
   onLanguageChange: (language: AppLanguage) => void;
+  onThemeChange: (theme: AppTheme) => void;
 }) {
-  const theme: AppTheme = "default";
   const t = useUiText();
   const [dataDirectory, setDataDirectory] = useState<{ path: string; usingCustom: boolean } | null>(null);
   const [dataDirectoryBusy, setDataDirectoryBusy] = useState(false);
@@ -4684,10 +4716,7 @@ function SettingsDialog({
     <div className="settings-backdrop" onMouseDown={onClose}>
       <section className="settings-dialog" role="dialog" aria-modal="true" aria-label={t("settings")} onMouseDown={(event) => event.stopPropagation()}>
         <header className="settings-dialog-header">
-          <div>
-            <h2>{t("settings")}</h2>
-            <p>{t("localPreferences")}</p>
-          </div>
+          <h2>{t("settings")}</h2>
           <button title={t("closeSettings")} onClick={onClose}>
             <X size={17} />
           </button>
@@ -4696,12 +4725,11 @@ function SettingsDialog({
         <div className="settings-section">
           <div className="settings-section-title">
             <h3>{t("theme")}</h3>
-            <span>{t("defaultThemeOnly")}</span>
           </div>
           <label className="settings-field">
             <span>{t("theme")}</span>
-            <select value={theme} disabled>
-              <option value="default">{t("defaultTheme")}</option>
+            <select name="app-theme" value={theme} onChange={(event) => onThemeChange(event.target.value as AppTheme)}>
+              {appThemes.map(({ id, label }) => <option key={id} value={id}>{t(label)}</option>)}
             </select>
           </label>
         </div>

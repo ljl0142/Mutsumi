@@ -192,6 +192,45 @@ async function verifyAssistant() {
   console.log("Late AI replies stay out of the next selection and document.");
 }
 
+async function verifyThemes() {
+  const reader = await openReader();
+  await click(reader, ".brand-open-button");
+  const options = await reader.evaluate(`Array.from(document.querySelectorAll('select[name="app-theme"] option'), option => option.textContent)`);
+  assert.deepEqual(options, ["默认（浅色）", "淡水玫瑰", "夏夜冷梦", "晨雾凝金", "青山松柏"]);
+
+  for (const [id, scheme, workspace, toolbar, primary] of [
+    ["default", "light", "rgb(255, 255, 255)", "rgb(248, 248, 248)", "rgb(0, 95, 184)"],
+    ["rose", "light", "rgb(255, 252, 253)", "rgb(241, 223, 230)", "rgb(190, 217, 236)"],
+    ["summer-night", "dark", "rgb(23, 54, 97)", "rgb(18, 43, 79)", "rgb(100, 81, 136)"],
+    ["morning-gold", "light", "rgb(255, 254, 250)", "rgb(249, 247, 237)", "rgb(242, 205, 64)"],
+    ["pine", "dark", "rgb(0, 55, 41)", "rgb(0, 45, 34)", "rgb(74, 121, 47)"]
+  ]) {
+    const active = await reader.evaluate(`(${(id) => {
+      const menu = document.querySelector('select[name="app-theme"]');
+      menu.value = id;
+      menu.dispatchEvent(new Event("change", { bubbles: true }));
+      const background = (selector) => getComputedStyle(document.querySelector(selector)).backgroundColor;
+      return {
+        stored: localStorage.getItem("mutsumi:app-theme"),
+        scheme: getComputedStyle(document.documentElement).colorScheme,
+        workspace: background(".reader-stage"),
+        toolbar: background(".top-bar"),
+        primary: background(".drop-target .primary-action")
+      };
+    }})(${JSON.stringify(id)})`);
+    assert.deepEqual(active, { stored: id, scheme, workspace, toolbar, primary }, id);
+  }
+  await reader.close();
+
+  const reopened = await openReader();
+  await click(reopened, ".brand-open-button");
+  assert.equal(await reopened.evaluate(`document.querySelector('select[name="app-theme"]').value`), "pine");
+  await reopened.open("theme-fixture.pdf");
+  assert.equal(await reopened.evaluate(`getComputedStyle(document.querySelector('.page-layer canvas:not(.highlight-canvas)')).backgroundColor`), "rgb(255, 255, 255)");
+  await reopened.close();
+  console.log("Five themes switch immediately and restore on reopen, with white PDF paper in dark mode.");
+}
+
 app.whenReady().then(async () => {
   process.env.PDF_READING_USER_DATA_DIR = profile;
   const whenReady = app.whenReady;
@@ -205,6 +244,7 @@ app.whenReady().then(async () => {
   app.removeAllListeners("window-all-closed");
   await verify();
   await verifyAssistant();
+  await verifyThemes();
 }).catch((error) => {
   console.error(error);
   process.exitCode = 1;

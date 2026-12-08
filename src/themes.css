@@ -1,0 +1,98 @@
+:root {
+  color-scheme: light;
+  --surface: #fff;
+  --chrome: #f8f8f8;
+  --text: #1f1f1f;
+  --text-secondary: #3b3b3b;
+  --text-muted: #616161;
+  --border: #e5e5e5;
+  --control-border: #cecece;
+  --accent: #005fb8;
+  --primary: var(--accent);
+  --primary-hover: #074f96;
+  --primary-text: #fff;
+  --hover-background: #eeeeef;
+  --selected-background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  --selected-border: color-mix(in srgb, var(--accent) 38%, var(--surface));
+  --scrollbar: color-mix(in srgb, var(--text) 38%, var(--surface));
+  --popover-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+  --danger: #9b4545;
+  --danger-strong: #8c3232;
+  --error: #9c2f2f;
+  --error-border: #d8a5a5;
+  --pdf-paper: #fff;
+  --pdf-annotation-accent: var(--accent);
+  --annotation-ink: #1f1f1f;
+}
+
+:root[data-theme="rose"] {
+  --surface: #fffcfd;
+  --chrome: #f1dfe6;
+  --text: #30232a;
+  --text-secondary: #493943;
+  --text-muted: #66515d;
+  --border: #e1c4d1;
+  --control-border: #bd9ea9;
+  --accent: #315f7e;
+  --primary: #bed9ec;
+  --primary-hover: #aacce3;
+  --primary-text: #17364a;
+  --hover-background: #ebd6df;
+  --selected-background: color-mix(in srgb, var(--primary) 55%, var(--surface));
+}
+
+:root[data-theme="morning-gold"] {
+  --surface: #fffefa;
+  --chrome: #f9f7ed;
+  --text: #302915;
+  --text-secondary: #4e4327;
+  --text-muted: #665b3f;
+  --border: #e3dac0;
+  --control-border: #c1b17e;
+  --accent: #715600;
+  --primary: #f2cd40;
+  --primary-hover: #e7bf31;
+  --primary-text: #332900;
+  --hover-background: #f2ebd6;
+  --selected-background: color-mix(in srgb, var(--primary) 34%, var(--surface));
+}
+
+:root:is([data-theme="summer-night"], [data-theme="pine"]) {
+  color-scheme: dark;
+  --border: color-mix(in srgb, var(--text) 22%, var(--surface));
+  --control-border: color-mix(in srgb, var(--text) 38%, var(--surface));
+  --hover-background: color-mix(in srgb, var(--accent) 15%, var(--surface));
+  --selected-background: color-mix(in srgb, var(--primary) 68%, var(--surface));
+  --selected-border: color-mix(in srgb, var(--accent) 64%, var(--surface));
+  --primary-hover: color-mix(in srgb, var(--primary) 88%, var(--chrome));
+  --popover-shadow: 0 8px 24px rgb(0 0 0 / 0.34);
+  --danger: #ffc0bb;
+  --danger-strong: #ffc0bb;
+  --error: #ffd1cc;
+  --error-border: #d9948e;
+  --pdf-annotation-accent: var(--primary);
+}
+
+:root[data-theme="summer-night"] {
+  --surface: #173661;
+  --chrome: #122b4f;
+  --text: #f3f5fc;
+  --text-secondary: #dce4f5;
+  --text-muted: #b8c6e1;
+  --accent: #d2c0f4;
+  --primary: #645188;
+}
+
+:root[data-theme="pine"] {
+  --surface: #003729;
+  --chrome: #002d22;
+  --text: #eff8ef;
+  --text-secondary: #d4e7d7;
+  --text-muted: #b6d1bf;
+  --accent: #c6e4ae;
+  --primary: #4a792f;
+}
+
+:root[data-theme]:not([data-theme="default"]) {
+  accent-color: var(--primary);
+}
