@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc && vite build",
+    "test": "node --test tests/*.test.cjs",
+    "test:desktop": "npm run build && node tests/desktop.cjs",
     "electron:dev": "node electron/dev.cjs",
     "electron": "electron electron/main.cjs",
     "desktop": "npm run build && electron electron/main.cjs",
@@ -16,8 +18,9 @@
     "service:dev": "node server/index.cjs",
     "pdfium:prepare": "node scripts/prepare-local-pdfium.cjs",
     "translator:prepare": "node scripts/prepare-local-translator.cjs",
-    "pack": "npm run package:clean-runtime && npm run pdfium:prepare && npm run translator:prepare && npm run build && set ELECTRON_BUILDER_CACHE=.builder-cache&& electron-builder --dir",
-    "dist": "npm run package:clean-runtime && npm run pdfium:prepare && npm run translator:prepare && npm run build && set ELECTRON_BUILDER_CACHE=.builder-cache&& electron-builder",
+    "pack": "npm run package:check && npm run package:clean-runtime && npm run pdfium:prepare && npm run translator:prepare && npm run build && set ELECTRON_BUILDER_CACHE=.builder-cache&& electron-builder --dir",
+    "dist": "npm run package:check && npm run package:clean-runtime && npm run pdfium:prepare && npm run translator:prepare && npm run build && set ELECTRON_BUILDER_CACHE=.builder-cache&& electron-builder",
+    "package:check": "node scripts/check-release-config.cjs",
     "package:clean-runtime": "node scripts/clean-runtime-artifacts.cjs"
   },
   "build": {
@@ -33,10 +36,15 @@
       "electron/**/*",
       "build/**/*",
       "package.json",
+      "!electron/service-config*.json",
       "!electron/**/*.log",
       "!electron/**/__pycache__/**"
     ],
     "extraResources": [
+      {
+        "from": "electron/service-config.json",
+        "to": "service-config.json"
+      },
       {
         "from": "local-runtime",
         "to": "local-runtime",

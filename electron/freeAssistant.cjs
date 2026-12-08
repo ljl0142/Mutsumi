@@ -13,7 +13,7 @@ function configuredServiceUrl() {
 
   for (const candidate of candidates) {
     try {
-      const { serviceUrl } = JSON.parse(fs.readFileSync(candidate, "utf8")) || {};
+      const { serviceUrl } = JSON.parse(fs.readFileSync(candidate, "utf8").replace(/^\uFEFF/, "")) || {};
       if (typeof serviceUrl === "string" && serviceUrl.trim()) return serviceUrl.trim();
     } catch {
       // Continue to the next config location.

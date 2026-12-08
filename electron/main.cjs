@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
+const { readDocument, writeDocument } = require("./documentStorage.cjs");
 const { extractPageTextWithPdfium, renderPageWithPdfium, selectTextWithPdfium } = require("./pdfiumText.cjs");
 const { configuredServiceUrl, getFreeQuota, runFreeAssistant } = require("./freeAssistant.cjs");
 
@@ -325,7 +326,7 @@ function createWindow() {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: true
     }
   });
 
@@ -373,12 +374,22 @@ function createWindow() {
 }
 
 ipcMain.on("storage:load-document", (event, paperKey) => {
-  event.returnValue = readJson(documentPath(paperKey));
+  try {
+    event.returnValue = readDocument(documentPath(paperKey), paperKey);
+  } catch (error) {
+    console.error("Failed to load the saved document:", error);
+    event.returnValue = null;
+  }
 });
 
 ipcMain.on("storage:save-document", (event, data) => {
-  writeJson(documentPath(data.paperKey), data);
-  event.returnValue = true;
+  try {
+    writeDocument(documentPath(data.paperKey), data);
+    event.returnValue = true;
+  } catch (error) {
+    console.error("Failed to save the document:", error);
+    event.returnValue = false;
+  }
 });
 
 ipcMain.on("storage:load-assistant-settings", (event) => {

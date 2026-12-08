@@ -178,9 +178,11 @@ export const appBridge = {
 export const storage = {
   loadDocument(paperKey: string): DocumentSaveData {
     const desktopDocument = normalizeDocument(window.pdfReadingStorage?.loadDocument(paperKey) ?? null);
-    if (desktopDocument) return desktopDocument;
-
     const savedDocument = normalizeDocument(parseJson<DocumentSaveData>(window.localStorage.getItem(documentStorageKey(paperKey))));
+    if (desktopDocument) {
+      if (savedDocument && Date.parse(savedDocument.updatedAt) > Date.parse(desktopDocument.updatedAt)) return savedDocument;
+      return desktopDocument;
+    }
     if (savedDocument) return savedDocument;
 
     return {

@@ -14,7 +14,8 @@ const providerPresets = {
   deepseek: {
     label: "DeepSeek",
     baseUrl: "https://api.deepseek.com",
-    model: "deepseek-chat",
+    model: "deepseek-flash",
+    thinking: { type: "disabled" },
     envKeys: ["DEEPSEEK_API_KEY", "VITE_DEEPSEEK_API_KEY"]
   },
   qwen: {
@@ -81,6 +82,7 @@ async function runCloudAssistant(request, settings = {}) {
     },
     body: JSON.stringify({
       model: preset.model,
+      thinking: preset.thinking,
       messages: [
         { role: "system", content: system },
         { role: "user", content: user }

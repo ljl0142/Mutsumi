@@ -6,6 +6,7 @@ type MathGlyph = {
   y: number;
   width: number;
   height: number;
+  sourceIndex?: number;
 };
 
 type Bounds = { left: number; right: number; top: number; bottom: number };
@@ -45,6 +46,61 @@ const largeOperator = /[∑∏∫√]/u;
 const mathWord = /^(sin|cos|tan|cot|sinh|cosh|tanh|arcsin|arccos|arctan|lim|log|ln|exp|min|max|det|arg|mod)$/i;
 const variable = /^[A-Za-z\p{Script=Greek}]$/u;
 const scriptGlyph = /^[0-9A-Za-z\p{Script=Greek}′″*]$/u;
+
+export function rejoinDetachedScripts(
+  chars: readonly MathGlyph[],
+  text: string,
+  range: { start: number; end: number }
+): string | undefined {
+  const glyphs = chars.filter((char): char is MathGlyph & { sourceIndex: number } =>
+    typeof char.sourceIndex === "number" && char.char.trim() !== "" && char.width > 0 && char.height > 0
+  ).sort((left, right) => left.sourceIndex - right.sourceIndex);
+  const inRange = ({ index }: MathGlyph) => index >= range.start && index < range.end;
+  const edits = new Map<number, { glyph: MathGlyph; text: string }>();
+
+  for (const [index, base] of glyphs.entries()) {
+    if (!variable.test(base.char) || /[\p{L}\p{N}]/u.test(text.slice(base.index - 1, base.index))) continue;
+    const upper: MathGlyph[] = [];
+    const lower: MathGlyph[] = [];
+    const center = base.y + base.height / 2;
+    const accent = glyphs[index + 1];
+    const hasHat = accent?.line === base.line && /[ˆ\u0302]/u.test(accent.char) &&
+      accent.x < base.x + base.width && accent.x + accent.width > base.x;
+    let previous = hasHat ? accent : base;
+    for (const glyph of glyphs.slice(index + (hasHat ? 2 : 1), index + 10)) {
+      const rise = center - (glyph.y + glyph.height / 2);
+      const script = rise > 0 ? upper : lower;
+      const last = script[script.length - 1] ?? base;
+      if (
+        glyph.line === base.line || glyph.sourceIndex - previous.sourceIndex > 5 ||
+        (!scriptGlyph.test(glyph.char) && !/^[+−-]$/u.test(glyph.char)) ||
+        glyph.x < base.x + base.width * 0.4 || glyph.x - (last.x + last.width) > base.height * 0.6 ||
+        Math.abs(rise) < base.height * 0.3 || Math.abs(rise) > base.height * 1.6
+      ) break;
+      script.push(glyph);
+      previous = glyph;
+    }
+
+    const scripts = [...upper, ...lower];
+    if (!scripts.length || (!inRange(base) && !scripts.some(inRange))) continue;
+    if (inRange(base)) {
+      const subscript = lower.length ? "_{" + lower.map((glyph) => glyph.char).join("") + "}" : "";
+      const superscript = upper.length ? "^{" + upper.map((glyph) => glyph.char).join("") + "}" : "";
+      edits.set(base.index, { glyph: base, text: base.char + (hasHat ? "\u0302" : "") + subscript + superscript });
+      if (hasHat && inRange(accent)) edits.set(accent.index, { glyph: accent, text: "" });
+    }
+    for (const glyph of scripts.filter(inRange)) edits.set(glyph.index, { glyph, text: "" });
+  }
+
+  if (!edits.size) return undefined;
+  let cursor = range.start;
+  let result = "";
+  for (const edit of [...edits.values()].sort((left, right) => left.glyph.index - right.glyph.index)) {
+    result += text.slice(cursor, edit.glyph.index) + edit.text;
+    cursor = edit.glyph.index + edit.glyph.char.length;
+  }
+  return (result + text.slice(cursor, range.end)).replace(/(?:[ \t]*\n){2,}/gu, "\n").trim() || undefined;
+}
 
 function mathFragments(rows: readonly MathGlyph[][], text: string) {
   return rows.flatMap((row) => {
@@ -100,14 +156,21 @@ function inlineScripts(rows: readonly MathGlyph[][], displayIndices: ReadonlySet
         glyphs.push(script);
         right = Math.max(right, script.x + script.width);
       }
-      const onAnotherLine = nearby.flatMap((candidate) => candidate.row).find((script) => {
+      const onAnotherLine = nearby.flatMap((candidate) => candidate.row).filter((script) => {
         const deviation = Math.abs(script.y + script.height / 2 - center);
+        const sourceGap = base.sourceIndex == null || script.sourceIndex == null ? Infinity : script.sourceIndex - base.sourceIndex;
+        const followsBase = sourceGap > 0 && sourceGap <= 8;
         return !displayIndices.has(script.index) && !claimedScripts.has(script.index)
-          && scriptGlyph.test(script.char) && script.height <= base.height * 0.84
+          && scriptGlyph.test(script.char) && script.height <= base.height * (followsBase ? 0.96 : 0.84)
           && script.x >= base.x + base.width * 0.65 && script.x - right <= base.height * 0.4
           && deviation >= base.height * 0.42 && deviation <= base.height * 1.15;
       });
-      if (onAnotherLine) glyphs.push(onAnotherLine);
+      const oppositeSides = [(glyph: MathGlyph) => glyph.y + glyph.height / 2 < center, (glyph: MathGlyph) => glyph.y + glyph.height / 2 > center];
+      for (const sameSide of oppositeSides) {
+        if (glyphs.slice(1).some(sameSide)) continue;
+        const script = onAnotherLine.find(sameSide);
+        if (script) glyphs.push(script);
+      }
       if (glyphs.length > 1) {
         units.push(makeUnit("inline", glyphs, base.line));
         glyphs.slice(1).forEach((script) => claimedScripts.add(script.index));

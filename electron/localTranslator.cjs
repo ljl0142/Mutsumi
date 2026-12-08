@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const electron = require("electron");
+const { connectTranslatorWorker } = require("./translatorWorker.cjs");
 
 const app = electron.app ?? {
   isPackaged: false,
@@ -113,12 +114,14 @@ function runTranslatorProcess(command, args, request) {
     let stdout = "";
     let stderr = "";
 
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => {
-      stdout += chunk.toString("utf8");
+      stdout += chunk;
     });
 
     child.stderr.on("data", (chunk) => {
-      stderr += chunk.toString("utf8");
+      stderr += chunk;
     });
 
     child.on("error", reject);
@@ -141,77 +144,23 @@ function createTranslatorWorker(command, args) {
     windowsHide: true
   });
 
-  const pending = [];
-  let buffer = "";
-  let stderr = "";
-
-  function rejectPending(error) {
-    while (pending.length) {
-      const item = pending.shift();
-      clearTimeout(item.timer);
-      item.reject(error);
+  const worker = connectTranslatorWorker(child, TRANSLATION_TIMEOUT_MS, () => {
+    if (argosWorker === worker) {
+      argosWorker = null;
+      argosWorkerCommandKey = "";
     }
+  });
+  return worker;
+}
+
+function getTranslatorWorker(command, args) {
+  const commandKey = `${command}\0${args.join("\0")}`;
+  if (!argosWorker || argosWorkerCommandKey !== commandKey) {
+    argosWorker?.stop(new Error("本地翻译进程已切换。"));
+    argosWorker = createTranslatorWorker(command, args);
+    argosWorkerCommandKey = commandKey;
   }
-
-  child.stdout.on("data", (chunk) => {
-    buffer += chunk.toString("utf8");
-    const lines = buffer.split(/\r?\n/);
-    buffer = lines.pop() ?? "";
-
-    lines.forEach((line) => {
-      if (!line.trim()) return;
-      const request = pending.shift();
-      if (!request) return;
-      clearTimeout(request.timer);
-
-      try {
-        const payload = JSON.parse(line);
-        if (payload.ok) request.resolve(payload.result ?? "");
-        else request.reject(new Error(payload.error || "本地翻译失败。"));
-      } catch (error) {
-        request.reject(error);
-      }
-    });
-  });
-
-  child.stderr.on("data", (chunk) => {
-    stderr += chunk.toString("utf8");
-  });
-
-  child.on("error", (error) => {
-    rejectPending(error);
-  });
-
-  child.on("close", (code) => {
-    rejectPending(new Error(stderr.trim() || `本地翻译 worker 已退出：${code}`));
-    argosWorker = null;
-    argosWorkerCommandKey = "";
-  });
-
-  return {
-    translate(request) {
-      return new Promise((resolve, reject) => {
-        const item = {
-          resolve,
-          reject,
-          timer: setTimeout(() => {
-            const index = pending.indexOf(item);
-            if (index >= 0) pending.splice(index, 1);
-            reject(new Error("本地翻译超时。"));
-          }, TRANSLATION_TIMEOUT_MS)
-        };
-
-        pending.push(item);
-        child.stdin.write(`${JSON.stringify(request)}\n`, "utf8", (error) => {
-          if (!error) return;
-          const index = pending.indexOf(item);
-          if (index >= 0) pending.splice(index, 1);
-          clearTimeout(item.timer);
-          reject(error);
-        });
-      });
-    }
-  };
+  return argosWorker;
 }
 
 async function translateWithLocalCommand(request) {
@@ -224,12 +173,7 @@ async function translateWithBundledExecutable(request) {
     throw new Error(`未找到内置翻译程序：${translatorPath}`);
   }
 
-  const commandKey = `${translatorPath}\0`;
-  if (!argosWorker || argosWorkerCommandKey !== commandKey) {
-    argosWorker = createTranslatorWorker(translatorPath, []);
-    argosWorkerCommandKey = commandKey;
-  }
-  return argosWorker.translate(request);
+  return getTranslatorWorker(translatorPath, []).translate(request);
 }
 
 async function translateWithBundledPython(request) {
@@ -242,12 +186,7 @@ async function translateWithBundledPython(request) {
     throw new Error(`未找到 Argos 翻译脚本：${scriptPath}`);
   }
 
-  const commandKey = `${pythonPath}\0${scriptPath}`;
-  if (!argosWorker || argosWorkerCommandKey !== commandKey) {
-    argosWorker = createTranslatorWorker(pythonPath, [scriptPath]);
-    argosWorkerCommandKey = commandKey;
-  }
-  return argosWorker.translate(request);
+  return getTranslatorWorker(pythonPath, [scriptPath]).translate(request);
 }
 
 async function translateWithArgosPython(request) {
@@ -268,15 +207,9 @@ async function translateWithArgosPython(request) {
   let lastError = null;
   for (const [command, args] of candidates) {
     try {
-      const commandKey = `${command}\0${args.join("\0")}`;
-      if (!argosWorker || argosWorkerCommandKey !== commandKey) {
-        argosWorker = createTranslatorWorker(command, args);
-        argosWorkerCommandKey = commandKey;
-      }
-      return await argosWorker.translate(request);
+      return await getTranslatorWorker(command, args).translate(request);
     } catch (error) {
-      argosWorker = null;
-      argosWorkerCommandKey = "";
+      if (error.code === "TRANSLATION_TIMEOUT") throw error;
       lastError = error;
     }
   }

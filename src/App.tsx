@@ -29,7 +29,7 @@ import {
   ZoomOut
 } from "lucide-react";
 import appIconUrl from "../build/icon.png";
-import { collectMathSelectionUnits, displayMathAtPoint, findFractionBar, mathDragRange } from "./pdfMathSelection";
+import { collectMathSelectionUnits, displayMathAtPoint, findFractionBar, mathDragRange, rejoinDetachedScripts } from "./pdfMathSelection";
 import type { MathSelectionUnit } from "./pdfMathSelection";
 import { pdfjsLib } from "./pdfWorker";
 import { appBridge, getPaperKey, storage } from "./storage";
@@ -61,6 +61,19 @@ const initialReadingState: ReadingState = {
   spreadMode: "single",
   flowMode: "paged"
 };
+
+function clampPage(page: number, pageCount: number) {
+  return Math.min(Math.max(page, 1), Math.max(pageCount, 1));
+}
+
+function normalizeDisplayPage(page: number, state: ReadingState) {
+  const clamped = clampPage(page, state.pageCount);
+  return state.flowMode === "paged" && state.spreadMode === "double" && clamped % 2 === 0 ? clamped - 1 : clamped;
+}
+
+function clampReadingScale(scale: number) {
+  return Math.min(2.5, Math.max(0.5, scale));
+}
 
 const viewPreferencesStorageKey = "mutsumi:view-preferences";
 
@@ -100,6 +113,7 @@ const toolColors = ["#f8d85a", "#9be7c0", "#8ec5ff", "#ffb1c8", "#c8b6ff"];
 
 type TextSelectionState = {
   text: string;
+  translationText?: string;
   page: number;
   position: { left: number; top: number };
   rects?: AnnotationRect[];
@@ -235,8 +249,6 @@ const englishTranslations: Record<string, string> = {
   localSource: "Local",
   askedQuestion: "Question",
   autoModelHint: "Auto mode uses the free quota first and falls back to local translation.",
-  askModelHint: "Questions use the Mutsumi free quota.",
-  freeModelHint: "Cloud translation uses the Mutsumi free quota.",
   thumbnailEmpty: "Open a PDF to show page thumbnails.",
   searchText: "Search text",
   indexing: "Building search index...",
@@ -258,25 +270,25 @@ const englishTranslations: Record<string, string> = {
 };
 
 const chineseTranslations: Record<string, string> = {
-  localWorkspace: "本地 PDF 阅读工作台", settings: "设置", openPdf: "打开 PDF", exportPdf: "导出 PDF",
+  localWorkspace: "简洁的PDF阅读器", settings: "设置", openPdf: "打开 PDF", exportPdf: "导出 PDF",
   previousPage: "上一页", pageNumber: "页码", nextPage: "下一页", zoomOut: "缩小", zoomIn: "放大", rotate: "旋转",
   viewMode: "显示方式", pages: "页数", singlePage: "单页", doublePage: "双页", navigation: "方式", paged: "翻页", scroll: "滚动",
   annotationToolbar: "标注工具栏", annotationColor: "标注颜色 {color}", highlight: "高亮", underline: "下划线", select: "选择",
   toggleToolsPanel: "切换功能栏", thumbnails: "缩略图", searchDocument: "文内搜索", translateAndAsk: "翻译与提问",
   toggleNotesPanel: "切换注释栏", page: "第 {page} 页", pageNotes: "第 {page} 页注释", itemCount: "{count} 条",
-  noteHint: "标注后点击右下角小图标，在这里新建注释。", deleteNote: "删除注释",
-  notePlaceholder: "像写在纸页旁边一样记录你的理解、疑问或推导", openPdfHeading: "打开一篇 PDF 开始阅读",
-  openPdfDescription: "支持拖拽到窗口，也可以从本地选择文件。文件只在本地处理。", choosePdf: "选择 PDF", loading: "正在加载...",
+  noteHint: "标注后点击右下角小图标，在这里新建注释", deleteNote: "删除注释",
+  notePlaceholder: "像写在纸页旁边一样记录你的理解、疑问或推导", openPdfHeading: "打开一篇PDF开始阅读",
+  openPdfDescription: "支持拖拽到窗口，也可以从本地选择文件", choosePdf: "选择 PDF", loading: "正在加载...",
   linkedNote: "对应右侧第 {index} 条注释", annotationWithoutNote: "未添加注释的标注", addNote: "添加注释",
   addOrOpenNote: "添加或打开注释", note: "注释", deleteAnnotation: "删除标注", delete: "删除", changeColor: "更改颜色",
   openNoteSheet: "打开笔记纸", manageNoteSheets: "管理笔记纸", currentPageSheets: "当前页笔记纸", allNoteSheets: "全部笔记纸",
   noteSheetManager: "笔记纸管理", noteSheetManagerDescription: "查看和编辑当前文档中的所有笔记纸", noteSheetDetail: "笔记纸详情",
   noNoteSheets: "还没有笔记纸", jumpToNoteSheet: "跳转到页面", noteSheetUpdated: "更新于 {time}", collapseNoteSheet: "收起笔记纸",
-  emptyNoteSheet: "还没有笔记纸。点击添加，记录推导、代码或公式。", resizeNoteSheet: "拖拽调整笔记纸高度",
+  emptyNoteSheet: "还没有笔记纸。点击添加，记录推导、代码或公式", resizeNoteSheet: "拖拽调整笔记纸高度",
   deleteNoteSheet: "删除笔记纸", copy: "复制", translate: "翻译", ask: "提问", localPreferences: "本机偏好与 AI 额度",
   closeSettings: "关闭设置", theme: "主题", defaultThemeOnly: "当前仅支持默认主题", defaultTheme: "默认", language: "语言",
   chooseLanguage: "选择界面语言", interfaceLanguage: "界面语言", aiAssistant: "AI 助手", freeQuotaDescription: "云端翻译和提问使用此额度",
-  freeQuota: "Mutsumi 免费额度", freeQuotaRemaining: "本月剩余 {remaining} / {limit} 次", freeQuotaUnavailable: "免费额度暂时不可用",
+  freeQuota: "免费额度", freeQuotaRemaining: "本月剩余 {remaining} / {limit} 次", freeQuotaUnavailable: "暂不可用",
   dataDirectory: "数据目录",
   dataDirectoryDescription: "选择 Mutsumi 保存注释、设置、模型和缓存的位置",
   currentLocation: "当前位置",
@@ -286,24 +298,23 @@ const chineseTranslations: Record<string, string> = {
   migrateData: "迁移现有数据",
   restartToApply: "更改后 Mutsumi 会自动重启生效",
   updatingLocation: "正在更新...",
-  dataDirectorySaved: "数据目录已更新，Mutsumi 正在重启...",
-  dataDirectoryUnavailable: "当前版本暂不支持修改数据目录。",
-  selectDirectoryFailed: "修改数据目录失败。",
-  nestedDataDirectoryError: "请选择当前数据目录之外的文件夹。",
+  dataDirectorySaved: "数据目录已更新，正在重启...",
+  dataDirectoryUnavailable: "当前版本暂不支持修改数据目录",
+  selectDirectoryFailed: "修改数据目录失败",
+  nestedDataDirectoryError: "请选择当前数据目录之外的文件夹",
   aiEmpty: "选中文本后点击翻译或提问，这里会显示上下文。", sourcePage: "来源：第 {page} 页",
   questionPlaceholder: "输入你想追问的问题", mode: "模式", automatic: "自动", cloud: "云端", local: "本地",
   processing: "处理中...", translationResult: "翻译结果", answer: "回答",
   recentQueries: "最近查询", noRecentQueries: "还没有查询记录", collapseHistory: "收起", clearHistory: "清空", deleteHistory: "删除",
   ownApi: "自有 API", freeQuotaSource: "免费额度", localSource: "本地", askedQuestion: "问题",
-  autoModelHint: "自动模式优先使用免费额度，云端不可用时尝试本地翻译。", askModelHint: "提问使用 Mutsumi 免费额度。",
-  freeModelHint: "云端翻译使用 Mutsumi 免费额度。",
-  thumbnailEmpty: "打开 PDF 后显示页面缩略图。", searchText: "搜索文本", indexing: "正在建立搜索索引...",
+  autoModelHint: "自动模式优先使用免费额度，云端不可用时尝试本地翻译。",
+  thumbnailEmpty: "打开 PDF 后显示页面缩略图", searchText: "搜索文本", indexing: "正在建立搜索索引...",
   searchResults: "{count} 个结果", searchPrompt: "输入关键词开始搜索", addNoteSheet: "添加笔记纸", add: "添加",
   selectPdfError: "请选择 PDF 文件。", loadPdfError: "PDF 加载失败，请换一个文件试试。", enterQuestionError: "请先输入问题。",
   localModelNotice: "首次加载本地模型会稍慢。", cloudQuestionRequired: "提问需要选择可用的云端模型。",
   localTranslationUnavailable: "当前环境没有可用的本地翻译能力。", cloudUnavailable: "当前环境没有可用的云端模型通道。",
-  genericFailure: "处理失败。", freeQuotaExhausted: "本月免费额度已用完。",
-  freeServiceUnavailable: "Mutsumi AI 服务暂时不可用，请稍后重试。", noteSheetTitle: "第 {page} 页笔记纸 {index}"
+  genericFailure: "处理失败", freeQuotaExhausted: "本月免费额度已用完",
+  freeServiceUnavailable: "AI服务暂时不可用，请稍后重试。", noteSheetTitle: "第 {page} 页笔记纸 {index}"
 };
 
 function translate(language: AppLanguage, key: string, params: TranslationParams = {}) {
@@ -557,7 +568,8 @@ function getBrowserTranslator() {
 
 async function runLocalTranslation(text: string, sourceLanguage: string, targetLanguage: string) {
   if (window.pdfReadingTranslator) {
-    return window.pdfReadingTranslator.translate({ text, sourceLanguage, targetLanguage });
+    const translator = window.pdfReadingTranslator;
+    return translateWithProtectedNotation(text, (input) => translator.translate({ text: input, sourceLanguage, targetLanguage }));
   }
 
   const translatorApi = getBrowserTranslator();
@@ -567,10 +579,44 @@ async function runLocalTranslation(text: string, sourceLanguage: string, targetL
 
   const translator = await translatorApi.create({ sourceLanguage, targetLanguage });
   try {
-    return await translator.translate(text);
+    return await translateWithProtectedNotation(text, (input) => translator.translate(input));
   } finally {
     translator.destroy?.();
   }
+}
+
+async function translateWithProtectedNotation(text: string, translateText: (input: string) => Promise<string>) {
+  const prose = text.replace(/(?<!\n)\n(?!\n)/gu, " ");
+  const parts = prose.split(/((?:\b(?:Eqs?\.|Equations?)\s*\(\d+[a-z]?\))|[\p{L}]\p{M}*(?:[_^]\{[^{}\n]+\})+)/giu);
+  if (parts.length === 1) return translateText(prose);
+
+  const notation = new Map<string, string>();
+  let tokenNumber = 901;
+  const input = parts.map((part, index) => {
+    if (index % 2 === 0) return part;
+    while (prose.includes(String(tokenNumber))) tokenNumber += 1;
+    const token = String(tokenNumber++);
+    notation.set(token, part);
+    return "[" + token + "]";
+  }).join("");
+
+  const translated = await translateText(input);
+  const restoredTokens = new Set<string>();
+  let repeatedToken = false;
+  const restored = translated.replace(/[\[［]\s*(\d+)\s*[\]］]/gu, (match, token: string) => {
+    const literal = notation.get(token);
+    if (literal === undefined) return match;
+    if (restoredTokens.has(token)) repeatedToken = true;
+    restoredTokens.add(token);
+    return literal;
+  });
+  if (!repeatedToken && restoredTokens.size === notation.size) return restored;
+
+  // Preserve every notation span even if a model drops or rewrites a placeholder.
+  const translatedParts = await Promise.all(parts.map((part, index) =>
+    index % 2 === 0 && /[\p{L}\p{N}]/u.test(part) ? translateText(part) : part
+  ));
+  return translatedParts.join("");
 }
 
 async function runCloudAssistant(draft: AssistantDraft, settings: AssistantSettings) {
@@ -1447,11 +1493,32 @@ function buildTextSelectionGeometry(
   if (end <= start) return null;
 
   const inRange = (index: number) => index >= start && index < end;
-  const selectedMath = model.mathUnits?.filter((unit) => unit.indices.some(inRange)) ?? [];
+  const firstLine = model.lines.find((line) => line.start <= start && start < line.end);
+  const lastLine = model.lines.find((line) => line.start <= end - 1 && end - 1 < line.end);
+  const excludedLines = new Set<number>();
+  if (firstLine && lastLine && firstLine !== lastLine && !firstLine.angle && !lastLine.angle) {
+    const overlap = Math.min(firstLine.right, lastLine.right) - Math.max(firstLine.left, lastLine.left);
+    const tolerance = Math.max(firstLine.bottom - firstLine.top, lastLine.bottom - lastLine.top);
+    // A third flow can be interleaved in the extracted indices even when both
+    // anchors sit in the same column. Keep intentional drags between columns intact.
+    if (overlap >= tolerance) {
+      const left = Math.min(firstLine.left, lastLine.left) - tolerance;
+      const right = Math.max(firstLine.right, lastLine.right) + tolerance;
+      for (const line of model.lines) {
+        const row = model.selectionLines?.get(line.line) ?? line;
+        if (line.start < end && line.end > start && (row.right < left || row.left > right)) excludedLines.add(line.line);
+      }
+    }
+  }
+  const selectedCharsInRange = model.chars.filter((char) => inRange(char.index) && !excludedLines.has(char.line));
+  const selectedIndices = new Set(selectedCharsInRange.map((char) => char.index));
+  const selectedMath = model.mathUnits?.filter((unit) => unit.indices.some((index) => selectedIndices.has(index))) ?? [];
   const displays = selectedMath.filter((unit) => unit.kind === "display");
   const formulaOnly = displays.some((unit) => start >= unit.start && end <= unit.end);
   const extraIndices = new Set(selectedMath.flatMap((unit) => unit.indices));
-  const selectedChars = model.chars.filter((char) => (!formulaOnly && inRange(char.index)) || extraIndices.has(char.index));
+  const selectedChars = extraIndices.size
+    ? model.chars.filter((char) => (!formulaOnly && selectedIndices.has(char.index)) || extraIndices.has(char.index))
+    : selectedCharsInRange;
   const visibleSelectedChars = selectedChars.filter((char) => char.char.trim());
   if (!visibleSelectedChars.length) return null;
   const displayIndices = new Set(displays.flatMap((unit) => unit.indices));
@@ -1501,10 +1568,11 @@ function buildTextSelectionGeometry(
   ].sort((left, right) => left.index - right.index);
   const selectedText = selectedMath.length
     ? buildMathSelectionText(model.text, visibleSelectedChars)
-    : buildSelectionTextFromModel(model, start, end);
+    : buildSelectionTextFromModel(model, start, end, visibleSelectedChars, excludedLines.size > 0);
   if (!selectedText || !selectionRects.length) return null;
   return {
     text: selectedText,
+    filteredFlows: excludedLines.size > 0,
     overlayRects: selectionRects.map(({ overlay }) => overlay),
     range: {
       start: Math.min(start, ...extraIndices),
@@ -1546,12 +1614,10 @@ function buildCustomTextSelection(
   };
 }
 
-function buildSelectionTextFromModel(model: TextPageModel, start: number, end: number) {
-  if (model.source !== "pdfium") return normalizeCopiedTextLineBreaks(model.text.slice(start, end).replace(/\s+\n/g, "\n"));
+function buildSelectionTextFromModel(model: TextPageModel, start: number, end: number, chars: TextCharBox[], filteredFlows: boolean) {
+  if (model.source !== "pdfium" && !filteredFlows) return normalizeCopiedTextLineBreaks(model.text.slice(start, end).replace(/\s+\n/g, "\n"));
 
-  const selectedChars = model.chars
-    .filter((char) => char.index >= start && char.index < end && char.char.trim())
-    .sort((left, right) => left.line - right.line || left.index - right.index);
+  const selectedChars = [...chars].sort((left, right) => left.line - right.line || left.index - right.index);
   if (!selectedChars.length) return "";
 
   const lines = Array.from(new Set(selectedChars.map((char) => char.line)))
@@ -1866,7 +1932,7 @@ function warmPageCanvasCache(
 }
 
 export function App() {
-  const [paper, setPaper] = useState<PaperSource | null>(null);
+  const [paper, setPaper] = useState<(PaperSource & { savedReading?: DocumentSaveData["reading"] }) | null>(null);
   const [pdfData, setPdfData] = useState<ArrayBuffer | null>(null);
   const [paperKey, setPaperKey] = useState<string | null>(null);
   const [pdf, setPdf] = useState<PdfDocument | null>(null);
@@ -1876,7 +1942,7 @@ export function App() {
   const [pageSizes, setPageSizes] = useState<PageSizeMap>({});
   const [textModelsByPage, setTextModelsByPage] = useState<Record<number, TextPageModel>>({});
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<"selectPdfError" | "loadPdfError" | null>(null);
   const [appMetrics, setAppMetrics] = useState(getAppMetrics);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
@@ -1910,11 +1976,19 @@ export function App() {
   const pageCanvasCacheRef = useRef<PageCanvasCache>(new Map());
   const zoomAnchorRef = useRef<ZoomAnchor | null>(null);
   const hasShownLocalTranslationNoticeRef = useRef(false);
+  const activeAssistantRequestRef = useRef<symbol | null>(null);
   const saveSnapshotRef = useRef<DocumentSaveDraft | null>(null);
+
+  const replaceAssistantDraft = useCallback((draft: AssistantDraft | null) => {
+    activeAssistantRequestRef.current = null;
+    setAssistantDraft(draft);
+  }, []);
 
   const saveDocumentNow = useCallback(() => {
     const snapshot = saveSnapshotRef.current;
-    if (snapshot) storage.saveDocument(snapshot);
+    if (!snapshot) return;
+    storage.saveDocument(snapshot);
+    saveSnapshotRef.current = null;
   }, []);
 
   useEffect(() => {
@@ -2022,13 +2096,15 @@ export function App() {
     saveDocumentNow();
 
     if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
-      setError(t("selectPdfError"));
+      setError("selectPdfError");
       return;
     }
 
     const nextPaperKey = getPaperKey(file);
     const savedDocument = storage.loadDocument(nextPaperKey);
     currentFileRef.current = file;
+    replaceAssistantDraft(null);
+    setTextSelection(null);
 
     setError(null);
     setIsLoading(true);
@@ -2053,7 +2129,7 @@ export function App() {
     setSheetTrayOpen(false);
     setActiveAnnotationId(null);
     setPendingAnnotationId(null);
-    setReading((state) => ({ ...initialReadingState, spreadMode: state.spreadMode, flowMode: state.flowMode }));
+    setReading({ ...initialReadingState, ...loadViewPreferences() });
 
     setPaper((previous) => {
       if (previous) URL.revokeObjectURL(previous.objectUrl);
@@ -2062,7 +2138,8 @@ export function App() {
         name: file.name,
         size: file.size,
         openedAt: new Date().toISOString(),
-        objectUrl: URL.createObjectURL(file)
+        objectUrl: URL.createObjectURL(file),
+        savedReading: savedDocument.reading
       };
     });
 
@@ -2071,7 +2148,7 @@ export function App() {
         if (currentFileRef.current === file) setPdfData(data);
       })
       .catch(() => undefined);
-  }, [saveDocumentNow]);
+  }, [replaceAssistantDraft, saveDocumentNow]);
 
   useEffect(() => {
     if (!paper) return;
@@ -2085,22 +2162,25 @@ export function App() {
           document.destroy();
           return;
         }
-        setPdf(document);
+        const saved = paper.savedReading;
+        const savedPage = saved?.currentPage ?? 1;
+        const page = clampPage(Number.isFinite(savedPage) ? Math.trunc(savedPage) : 1, document.numPages);
         setReading((state) => {
-          return {
+          const next = {
             ...state,
-            currentPage: 1,
             pageCount: document.numPages,
-            scale: state.scale,
-            rotation: state.rotation,
-            spreadMode: state.spreadMode,
-            flowMode: state.flowMode
+            scale: saved && Number.isFinite(saved.scale) ? clampReadingScale(saved.scale) : state.scale,
+            rotation: saved && [0, 90, 180, 270].includes(saved.rotation) ? saved.rotation : state.rotation,
+            spreadMode: saved?.spreadMode === "single" || saved?.spreadMode === "double" ? saved.spreadMode : state.spreadMode,
+            flowMode: saved?.flowMode === "paged" || saved?.flowMode === "scroll" ? saved.flowMode : state.flowMode
           };
+          return { ...next, currentPage: normalizeDisplayPage(page, next) };
         });
-        setActivePage(1);
+        setActivePage(page);
+        setPdf(document);
       })
       .catch(() => {
-        if (!isCancelled) setError(t("loadPdfError"));
+        if (!isCancelled) setError("loadPdfError");
       })
       .finally(() => {
         if (!isCancelled) setIsLoading(false);
@@ -2110,7 +2190,7 @@ export function App() {
       isCancelled = true;
       loadingTask.destroy();
     };
-  }, [paper, t]);
+  }, [paper]);
 
   useEffect(() => {
     if (!pdf) return;
@@ -2200,13 +2280,14 @@ export function App() {
       return;
     }
 
+    const onRightPage = reading.flowMode === "paged" && reading.spreadMode === "double" && activePage === reading.currentPage + 1;
     saveSnapshotRef.current = {
       paperKey,
       annotations,
       sheetNotes,
       assistantHistory,
       reading: {
-        currentPage: reading.currentPage,
+        currentPage: onRightPage ? activePage : reading.currentPage,
         scale: reading.scale,
         rotation: reading.rotation,
         spreadMode: reading.spreadMode,
@@ -2220,6 +2301,7 @@ export function App() {
 
     return () => window.clearTimeout(saveTimer);
   }, [
+    activePage,
     annotations,
     assistantHistory,
     paperKey,
@@ -2279,19 +2361,8 @@ export function App() {
 
   const pageStep = reading.spreadMode === "double" ? 2 : 1;
 
-  const normalizeDisplayPage = useCallback(
-    (page: number, state = reading) => {
-      const clamped = Math.min(Math.max(page, 1), Math.max(state.pageCount, 1));
-      if (state.flowMode === "paged" && state.spreadMode === "double") {
-        return clamped % 2 === 0 ? Math.max(1, clamped - 1) : clamped;
-      }
-      return clamped;
-    },
-    [reading]
-  );
-
   const goToPage = (page: number) => {
-    const targetPage = Math.min(Math.max(page, 1), Math.max(reading.pageCount, 1));
+    const targetPage = clampPage(page, reading.pageCount);
     setReading((state) => ({
       ...state,
       currentPage: normalizeDisplayPage(page, state)
@@ -2305,7 +2376,7 @@ export function App() {
   const changeScale = (delta: number) => {
     zoomAnchorRef.current = null;
     setReading((state) => {
-      const nextScale = Math.min(2.5, Math.max(0.5, Number((state.scale + delta).toFixed(2))));
+      const nextScale = clampReadingScale(Number((state.scale + delta).toFixed(2)));
       return {
         ...state,
         scale: nextScale,
@@ -2469,11 +2540,25 @@ export function App() {
   }, []);
 
   const runAssistant = useCallback(async () => {
-    if (!assistantDraft) return;
+    if (!assistantDraft || assistantDraft.status === "loading" || !currentFileRef.current) return;
     if (assistantDraft.mode === "ask" && !assistantDraft.question.trim()) {
       setAssistantDraft({ ...assistantDraft, status: "error", error: t("enterQuestionError"), result: "", provider: null });
       return;
     }
+
+    const requestId = Symbol();
+    const sourceFile = currentFileRef.current;
+    activeAssistantRequestRef.current = requestId;
+    const isCurrent = () => activeAssistantRequestRef.current === requestId && currentFileRef.current === sourceFile;
+    const updateDraft = (update: Partial<AssistantDraft>) => {
+      if (!isCurrent()) return;
+      setAssistantDraft((current) => current && isCurrent() ? { ...current, ...update } : current);
+    };
+    const complete = (result: string, provider: NonNullable<AssistantDraft["provider"]>) => {
+      if (!isCurrent()) return;
+      updateDraft({ status: "done", result, error: "", provider, notice: "" });
+      addAssistantHistory(assistantDraft, result, provider);
+    };
 
     const provider: AssistantDraft["provider"] =
       assistantDraft.mode === "ask" || assistantSettings.providerMode !== "local" ? "cloud" : "local";
@@ -2501,42 +2586,35 @@ export function App() {
               )
             : await Promise.reject(new Error(t("cloudQuestionRequired")));
 
-      setAssistantDraft((current) =>
-        current ? { ...current, status: "done", result, error: "", provider, notice: "" } : current
-      );
-      addAssistantHistory(assistantDraft, result, provider);
+      complete(result, provider);
     } catch (errorValue) {
+      if (!isCurrent()) return;
       const message = localizeErrorMessage(appLanguage, getUserFacingErrorMessage(errorValue));
       if (assistantSettings.providerMode === "auto" && provider === "cloud" && assistantDraft.mode === "translate") {
         try {
           const shouldShowFallbackNotice = !hasShownLocalTranslationNoticeRef.current;
           if (shouldShowFallbackNotice) hasShownLocalTranslationNoticeRef.current = true;
           if (shouldShowFallbackNotice) {
-            setAssistantDraft((current) =>
-              current ? { ...current, provider: "local", notice: t("localModelNotice") } : current
-            );
+            updateDraft({ provider: "local", notice: t("localModelNotice") });
           }
           const result = await runLocalTranslation(
             assistantDraft.text,
             assistantSettings.sourceLanguage,
             assistantSettings.targetLanguage
           );
-          setAssistantDraft((current) =>
-            current ? { ...current, status: "done", result, error: "", provider: "local", notice: "" } : current
-          );
-          addAssistantHistory(assistantDraft, result, "local");
+          complete(result, "local");
           return;
         } catch {
           // Keep the first cloud error visible when both routes fail.
         }
       }
 
-      setAssistantDraft((current) =>
-        current ? { ...current, status: "error", result: "", error: message, provider, notice: "" } : current
-      );
+      updateDraft({ status: "error", result: "", error: message, provider, notice: "" });
     } finally {
-      if (provider === "cloud") {
-        window.pdfReadingAssistant?.quota().then(setFreeQuota).catch(() => undefined);
+      if (provider === "cloud" && isCurrent()) {
+        window.pdfReadingAssistant?.quota().then((quota) => {
+          if (isCurrent()) setFreeQuota(quota);
+        }).catch(() => undefined);
       }
     }
   }, [addAssistantHistory, appLanguage, assistantDraft, assistantSettings, t]);
@@ -2828,7 +2906,7 @@ export function App() {
                   settings={assistantSettings}
                   onDeleteHistory={(id) => setAssistantHistory((items) => items.filter((item) => item.id !== id))}
                   onClearHistory={() => setAssistantHistory([])}
-                  onChange={setAssistantDraft}
+                  onChange={replaceAssistantDraft}
                   onRun={runAssistant}
                   onSettingsChange={setAssistantSettings}
                 />
@@ -2847,12 +2925,13 @@ export function App() {
           }
         >
           <PdfStage
+            key={paper?.id}
             pdf={pdf}
             pdfData={pdfData}
             reading={reading}
             canvasPixelRatio={canvasPixelRatio}
             isLoading={isLoading}
-            error={error}
+            error={error ? t(error) : null}
             tool={tool}
             annotations={annotations}
             activeAnnotationId={activeAnnotationId}
@@ -2882,11 +2961,11 @@ export function App() {
             zoomAnchorRef={zoomAnchorRef}
             onTextSelection={(selection) => {
               setTextSelection(selection);
-              setAssistantDraft(null);
+              replaceAssistantDraft(null);
             }}
             onClearTextSelection={() => {
               setTextSelection(null);
-              setAssistantDraft(null);
+              replaceAssistantDraft(null);
             }}
             onClearSelection={() => {
               setPendingAnnotationId(null);
@@ -2901,13 +2980,13 @@ export function App() {
                 setTextSelection(null);
               }}
               onTranslate={() => {
-                setAssistantDraft(createAssistantDraft("translate", textSelection.text, textSelection.page));
+                replaceAssistantDraft(createAssistantDraft("translate", textSelection.translationText ?? textSelection.text, textSelection.page));
                 setLeftOpen(true);
                 setLeftPanelView("ai");
                 setTextSelection(null);
               }}
               onAsk={() => {
-                setAssistantDraft(createAssistantDraft("ask", textSelection.text, textSelection.page));
+                replaceAssistantDraft(createAssistantDraft("ask", textSelection.text, textSelection.page));
                 setLeftOpen(true);
                 setLeftPanelView("ai");
                 setTextSelection(null);
@@ -3202,7 +3281,7 @@ function PdfStage({
     let isCancelled = false;
     const timeoutId = window.setTimeout(() => {
       const warmScales = [-0.1, 0.1]
-        .map((delta) => Math.min(2.5, Math.max(0.5, Number((reading.scale + delta).toFixed(2)))))
+        .map((delta) => clampReadingScale(Number((reading.scale + delta).toFixed(2))))
         .filter((scale, index, items) => scale !== reading.scale && items.indexOf(scale) === index);
       const warmRotations = [reading.rotation, (reading.rotation + 90) % 360];
 
@@ -3992,6 +4071,9 @@ function PdfPageView({
           }
           onTextSelection({
             text: selection.text,
+            translationText: customSelection && !customSelection.filteredFlows && range && textModel?.source === "pdfium"
+              ? rejoinDetachedScripts(textModel.chars, textModel.text, range)
+              : undefined,
             page: pageNumber,
             rects: textSelectionAnnotationRects(selection.overlayRects, pageSize),
             overlayRects: selection.overlayRects,
@@ -4728,14 +4810,10 @@ function AiPanel({
   }
 
   const setMode = (mode: AssistantDraft["mode"]) =>
-    onChange({ ...assistantDraft, mode, status: "idle", result: "", error: "", provider: null });
+    onChange({ ...assistantDraft, mode, status: "idle", result: "", error: "", provider: null, notice: "" });
   const runDisabled = assistantDraft.status === "loading" || (assistantDraft.mode === "ask" && !assistantDraft.question.trim());
   const isAskMode = assistantDraft.mode === "ask";
-  const idleHint = isAskMode
-    ? t("askModelHint")
-    : settings.providerMode === "auto"
-      ? t("autoModelHint")
-      : settings.providerMode === "cloud" ? t("freeModelHint") : "";
+  const showAutoHint = !isAskMode && settings.providerMode === "auto";
 
   return (
     <div className="ai-panel">
@@ -4756,7 +4834,9 @@ function AiPanel({
           className="ai-question-input"
           placeholder={t("questionPlaceholder")}
           value={assistantDraft.question}
-          onChange={(event) => onChange({ ...assistantDraft, question: event.target.value })}
+          onChange={(event) => onChange({
+            ...assistantDraft, question: event.target.value, status: "idle", result: "", error: "", provider: null, notice: ""
+          })}
         />
       )}
       {!isAskMode && (
@@ -4787,7 +4867,7 @@ function AiPanel({
           <p>{assistantDraft.error}</p>
         ) : assistantDraft.result ? (
           <pre>{assistantDraft.result}</pre>
-        ) : idleHint ? <p>{idleHint}</p> : null}
+        ) : showAutoHint ? <p>{t("autoModelHint")}</p> : null}
       </div>
       {historyList}
     </div>
