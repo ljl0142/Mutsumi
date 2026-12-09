@@ -1,7 +1,7 @@
 {
   "name": "mutsumi",
   "version": "0.1.0",
-  "description": "Mutsumi, a local-first PDF reading and annotation app.",
+  "description": "Mumi, a local-first PDF reading and annotation app.",
   "author": "AliceWonderland",
   "private": true,
   "type": "module",
@@ -25,7 +25,7 @@
   },
   "build": {
     "appId": "com.mutsumi.app",
-    "productName": "Mutsumi",
+    "productName": "Mumi",
     "electronDist": "node_modules/electron/dist",
     "directories": {
       "output": "release"

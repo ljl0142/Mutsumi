@@ -1,9 +1,10 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { build: buildConfig } = require("../package.json");
 
 const root = path.join(__dirname, "..");
-const exePath = path.join(root, "release", "win-unpacked", "Mutsumi.exe");
+const exePath = path.join(root, buildConfig.directories.output, "win-unpacked", `${buildConfig.productName}.exe`);
 const iconPath = path.join(root, "build", "icon.ico");
 const rceditCandidates = [
   path.join(root, "node_modules", "electron-winstaller", "vendor", "rcedit.exe"),
