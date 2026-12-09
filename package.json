@@ -1,6 +1,6 @@
 {
   "name": "mutsumi",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Mumi, a local-first PDF reading and annotation app.",
   "author": "AliceWonderland",
   "private": true,
