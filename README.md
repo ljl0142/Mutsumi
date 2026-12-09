@@ -9,6 +9,11 @@ npm run electron:dev
 [v0.1.1](https://github.com/ljl0142/Mutsumi/releases/download/v0.1.1/Mumi.Setup.0.1.1.exe)
 
 [v0.1.0](https://github.com/ljl0142/Mutsumi/releases/download/v0.1.0/Mumi.Setup.0.1.0.exe)
+
+## 打包标准版
+
+在 Windows x64 上使用 Node.js 和带 pip 的 Python。配置 `electron/service-config.json` 后运行 `npm run dist`。首次打包会下载 PDFium 和离线翻译共用的 Python 运行时，以及随安装包提供的中英模型。开发时可以用 `npm run runtime:prepare` 单独准备该运行时。
+
 ## 项目进展
 已完成：
 - 页面搭建

@@ -1,6 +1,6 @@
 {
   "name": "mutsumi",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Mumi, a local-first PDF reading and annotation app.",
   "author": "AliceWonderland",
   "private": true,
@@ -18,8 +18,9 @@
     "service:dev": "node server/index.cjs",
     "pdfium:prepare": "node scripts/prepare-local-pdfium.cjs",
     "translator:prepare": "node scripts/prepare-local-translator.cjs",
-    "pack": "npm run package:check && npm run package:clean-runtime && npm run pdfium:prepare && npm run translator:prepare && npm run build && set ELECTRON_BUILDER_CACHE=.builder-cache&& electron-builder --dir",
-    "dist": "npm run package:check && npm run package:clean-runtime && npm run pdfium:prepare && npm run translator:prepare && npm run build && set ELECTRON_BUILDER_CACHE=.builder-cache&& electron-builder",
+    "runtime:prepare": "python scripts/prepare-local-runtime.py",
+    "pack": "npm run package:check && npm run runtime:prepare && npm run build && set ELECTRON_BUILDER_CACHE=.builder-cache&& electron-builder --dir",
+    "dist": "npm run package:check && npm run runtime:prepare && npm run build && set ELECTRON_BUILDER_CACHE=.builder-cache&& electron-builder",
     "package:check": "node scripts/check-release-config.cjs",
     "package:clean-runtime": "node scripts/clean-runtime-artifacts.cjs"
   },
@@ -49,7 +50,11 @@
         "from": "local-runtime",
         "to": "local-runtime",
         "filter": [
-          "**/*",
+          "pdfium/*.py",
+          "python/**/*",
+          "translator/argos_translate.py",
+          "translator/argos-data/argos-translate/packages/translate-en_zh-1_9/**/*",
+          "translator/argos-data/argos-translate/packages/translate-zh_en-1_9/**/*",
           "!**/__pycache__/**",
           "!**/*.pyc",
           "!**/*.pyo",

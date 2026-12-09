@@ -37,6 +37,7 @@ function bundledPythonCandidates() {
   const runtimeRoot = bundledRuntimeRoot();
   if (process.platform === "win32") {
     return [
+      path.join(runtimeRoot, "..", "python", "python.exe"),
       path.join(runtimeRoot, "python", "python.exe"),
       path.join(runtimeRoot, "python", "Scripts", "python.exe")
     ];
@@ -186,7 +187,7 @@ async function translateWithBundledPython(request) {
     throw new Error(`未找到 Argos 翻译脚本：${scriptPath}`);
   }
 
-  return getTranslatorWorker(pythonPath, [scriptPath]).translate(request);
+  return getTranslatorWorker(pythonPath, ["-B", "-X", "utf8", scriptPath]).translate(request);
 }
 
 async function translateWithArgosPython(request) {
@@ -223,14 +224,14 @@ async function translateLocally(request) {
       return await translateWithLocalCommand(request);
     }
 
-    const bundledPath = bundledTranslatorPath();
-    if (fs.existsSync(bundledPath)) {
-      return await translateWithBundledExecutable(request);
-    }
-
     const bundledPython = bundledPythonPath();
     if (fs.existsSync(bundledPython)) {
       return await translateWithBundledPython(request);
+    }
+
+    const bundledPath = bundledTranslatorPath();
+    if (fs.existsSync(bundledPath)) {
+      return await translateWithBundledExecutable(request);
     }
 
     return await translateWithArgosPython(request);
