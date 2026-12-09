@@ -6,6 +6,8 @@ npm run electron:dev
 ```
 启动程序，也可以下载安装包进行安装。
 ## 安装包
+[v0.1.2](https://github.com/ljl0142/Mutsumi/releases/download/v0.1.2/Mumi.Setup.0.1.2.exe)
+
 [v0.1.1](https://github.com/ljl0142/Mutsumi/releases/download/v0.1.1/Mumi.Setup.0.1.1.exe)
 
 [v0.1.0](https://github.com/ljl0142/Mutsumi/releases/download/v0.1.0/Mumi.Setup.0.1.0.exe)
