@@ -86,7 +86,7 @@ async function openReader({ themedTitleBar = false } = {}) {
   };
 }
 
-async function drag(reader, page, start, end, pathBetween = []) {
+async function dragOnPage(reader, page, start, end, pathBetween = []) {
   const { evaluate, win } = reader;
   const pageBox = await until("rendered text", () => evaluate(`(() => {
     const page = document.querySelector('.page-layer[data-page-number="${page}"]');
@@ -102,7 +102,11 @@ async function drag(reader, page, start, end, pathBetween = []) {
   await mouse("mousePressed", start);
   for (const point of [...pathBetween, end]) await mouse("mouseMoved", point);
   await mouse("mouseReleased", end);
-  await until("selection actions", () => evaluate('Boolean(document.querySelector(".selection-toolbar"))'));
+}
+
+async function drag(reader, page, start, end, pathBetween = []) {
+  await dragOnPage(reader, page, start, end, pathBetween);
+  await until("selection actions", () => reader.evaluate('Boolean(document.querySelector(".selection-toolbar"))'));
 }
 
 function click(reader, selector, index = 0) {
@@ -167,6 +171,64 @@ async function verify() {
   await until("restored note", () => reader.evaluate(`document.querySelector(".note-card textarea")?.value === ${JSON.stringify(note)}`));
   await reader.close();
   console.log("PDF selection, cross-line highlight, slide formula and reopen passed.");
+}
+
+async function verifyInk() {
+  const name = "ink-fixture.pdf";
+  const key = `${name}:${pdf.length}:1`;
+  const recordPath = path.join(path.dirname(savedFile), `${Buffer.from(key).toString("base64url")}.json`);
+  const timestamp = new Date().toISOString();
+  fs.writeFileSync(recordPath, JSON.stringify({
+    paperKey: key, updatedAt: timestamp, sheetNotes: [],
+    annotations: [{
+      id: "legacy-underline", paperKey: key, page: 1, style: "underline", kind: "area",
+      color: "#8ec5ff", rect: { x: 0.12, y: 0.21, width: 0.2, height: 0.025 },
+      hasNote: false, note: "", createdAt: timestamp, updatedAt: timestamp
+    }]
+  }));
+
+  let reader = await openReader();
+  await reader.open(name);
+  assert.equal(await reader.evaluate('document.querySelectorAll(".annotation-visual.underline").length'), 1);
+  const labels = await reader.evaluate('Array.from(document.querySelectorAll(".annotation-toolbar button:not(.swatch)"), b => b.title)');
+  assert.deepEqual(labels, ["荧光笔", "涂鸦", "选择"]);
+  await click(reader, 'button[title="涂鸦"]');
+  await until("active ink tool", () => reader.evaluate('Boolean(document.querySelector(\'.page-layer[data-tool="ink"]\'))'));
+  await dragOnPage(reader, 1, [145, 330], [245, 315], [[178, 293], [212, 342]]);
+  const stroke = await until("saved ink stroke", () =>
+    JSON.parse(fs.readFileSync(recordPath, "utf8")).annotations.find((item) => item.style === "ink"));
+  assert.equal(stroke.stroke.length, 4);
+  assert.ok(stroke.stroke[1].y > stroke.stroke[0].y && stroke.stroke[2].y < stroke.stroke[0].y);
+
+  await click(reader, 'button[title="选择"]');
+  const hitPoint = await reader.evaluate(`(() => {
+    const path = document.querySelector(".annotation-mark.ink .ink-hit");
+    const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return { x: point.x, y: point.y, hitsStroke: document.elementFromPoint(point.x, point.y) === path };
+  })()`);
+  assert.ok(hitPoint.hitsStroke);
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await reader.win.webContents.debugger.sendCommand("Input.dispatchMouseEvent", {
+      type, x: hitPoint.x, y: hitPoint.y, button: "left", clickCount: 1
+    });
+  }
+  await until("selectable ink stroke", () => reader.evaluate('Boolean(document.querySelector(".annotation-mark.ink.active"))'));
+
+  await click(reader, 'button[title="旋转"]');
+  await click(reader, 'button[title="放大"]');
+  await reader.close();
+  reader = await openReader();
+  await reader.open(name);
+  const start = await reader.evaluate(`(() => {
+    const path = document.querySelector(".annotation-mark.ink .ink-hit");
+    const page = path.closest(".page-layer").getBoundingClientRect();
+    const point = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
+    return { x: (point.x - page.left) / page.width, y: (point.y - page.top) / page.height };
+  })()`);
+  assert.ok(Math.abs(start.x - (1 - stroke.stroke[0].y)) < 0.01);
+  assert.ok(Math.abs(start.y - stroke.stroke[0].x) < 0.01);
+  await reader.close();
+  console.log("Freehand ink follows the pointer, can be selected, and reopens in place after zoom and rotation. Legacy underlines still render.");
 }
 
 async function verifyAssistant() {
@@ -382,6 +444,7 @@ app.whenReady().then(async () => {
   }
   app.removeAllListeners("window-all-closed");
   await verify();
+  await verifyInk();
   await verifyAssistant();
   await verifyThemes();
   await verifyTranslationDirections();

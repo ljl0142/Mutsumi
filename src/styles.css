@@ -746,6 +746,34 @@ button:where(.brand-open-button, .toolbar > button, .view-menu > button, .annota
   pointer-events: auto;
 }
 
+.ink-stroke {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.ink-hit {
+  pointer-events: stroke;
+}
+
+.ink-selection {
+  stroke: transparent;
+}
+
+.annotation-mark.ink:is(.active, :focus-visible) .ink-selection {
+  stroke: var(--pdf-annotation-accent);
+  opacity: 0.6;
+}
+
+.page-layer[data-tool="ink"] {
+  cursor: crosshair;
+}
+
+.page-layer[data-tool="ink"] :is(.annotation-hit-segment, .ink-hit) {
+  pointer-events: none;
+}
+
 .annotation-segments {
   position: absolute;
   inset: 0;
@@ -909,11 +937,6 @@ button:where(.brand-open-button, .toolbar > button, .view-menu > button, .annota
   background: color-mix(in srgb, var(--mark-color) 48%, transparent);
   outline: 1px dashed color-mix(in srgb, var(--mark-color) 72%, var(--accent));
   mix-blend-mode: darken;
-}
-
-.annotation-draft.underline {
-  border-bottom: 4px solid var(--mark-color);
-  outline: 1px dashed color-mix(in srgb, var(--mark-color) 72%, var(--accent));
 }
 
 .annotation-draft.box {

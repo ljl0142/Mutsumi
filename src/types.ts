@@ -16,7 +16,7 @@ export type ReadingState = {
   flowMode: "paged" | "scroll";
 };
 
-export type AnnotationStyle = "highlight" | "underline";
+export type AnnotationStyle = "highlight" | "underline" | "ink";
 export type AnnotationKind = "area" | "text";
 
 export type ToolMode = "annotate" | "select";
@@ -27,6 +27,8 @@ export type AnnotationRect = {
   width: number;
   height: number;
 };
+
+export type AnnotationPoint = Pick<AnnotationRect, "x" | "y">;
 
 export type TextSelectionOverlayRect = AnnotationRect & {
   punctuation?: boolean;
@@ -47,6 +49,7 @@ export type PaperAnnotation = {
   page: number;
   rect: AnnotationRect;
   rects?: AnnotationRect[];
+  stroke?: AnnotationPoint[];
   textSelectionRects?: TextSelectionOverlayRect[];
   color: string;
   style: AnnotationStyle;
@@ -60,7 +63,7 @@ export type PaperAnnotation = {
 
 export type AnnotationTool = {
   color: string;
-  style: AnnotationStyle;
+  style: Exclude<AnnotationStyle, "underline">;
   mode: ToolMode;
 };
 

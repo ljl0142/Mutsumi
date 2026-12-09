@@ -8,7 +8,7 @@ const viteBin = path.join(projectRoot, "node_modules", "vite", "bin", "vite.js")
 const electronBin = require("electron");
 const mainProcess = path.join(__dirname, "main.cjs");
 const serviceProcess = path.join(projectRoot, "server", "index.cjs");
-const devUserDataDir = path.join("D:", "AliceWonderland", "Tools", "pdf_data");
+const devUserDataDir = path.join("D:", "AliceWonderland", "Tools", "Mutsumi", "data");
 
 function spawnProcess(command, args, env = {}) {
   return spawn(command, args, {

@@ -18,17 +18,18 @@ import {
   Palette,
   PanelLeftClose,
   PanelRightClose,
+  Pencil,
   RotateCw,
   Search,
   Settings2,
   SlidersHorizontal,
   Trash2,
-  Underline,
   X,
   ZoomIn,
   ZoomOut
 } from "lucide-react";
 import appIconUrl from "../build/icon.png";
+import { inkBounds, InkStroke, rotateInkPoint } from "./InkStroke";
 import { collectMathSelectionUnits, displayMathAtPoint, findFractionBar, mathDragRange, rejoinDetachedScripts } from "./pdfMathSelection";
 import type { MathSelectionUnit } from "./pdfMathSelection";
 import { pdfjsLib } from "./pdfWorker";
@@ -37,6 +38,7 @@ import { planTranslation } from "./translationDirection";
 import type { TranslationDirection } from "./translationDirection";
 import type {
   AnnotationKind,
+  AnnotationPoint,
   AnnotationRect,
   AnnotationStyle,
   AnnotationTool,
@@ -126,7 +128,14 @@ type TextSelectionState = {
 type AnnotationGeometry = {
   rect: AnnotationRect;
   rects?: AnnotationRect[];
+  stroke?: AnnotationPoint[];
   textSelectionRects?: TextSelectionOverlayRect[];
+};
+
+type AnnotationDrag = {
+  pointerId: number;
+  start: AnnotationPoint;
+  stroke?: AnnotationPoint[];
 };
 
 const appThemes = [
@@ -176,6 +185,8 @@ const englishTranslations: Record<string, string> = {
   annotationToolbar: "Annotation toolbar",
   annotationColor: "Annotation color {color}",
   highlight: "Highlight",
+  highlighter: "Highlighter",
+  doodle: "Doodle",
   underline: "Underline",
   select: "Select",
   toggleToolsPanel: "Toggle tools panel",
@@ -292,7 +303,7 @@ const chineseTranslations: Record<string, string> = {
   settings: "设置", openPdf: "打开 PDF", exportPdf: "导出 PDF",
   previousPage: "上一页", pageNumber: "页码", nextPage: "下一页", zoomOut: "缩小", zoomIn: "放大", rotate: "旋转",
   viewMode: "显示方式", pages: "页数", singlePage: "单页", doublePage: "双页", navigation: "方式", paged: "翻页", scroll: "滚动",
-  annotationToolbar: "标注工具栏", annotationColor: "标注颜色 {color}", highlight: "高亮", underline: "下划线", select: "选择",
+  annotationToolbar: "标注工具栏", annotationColor: "标注颜色 {color}", highlight: "高亮", highlighter: "荧光笔", doodle: "涂鸦", underline: "下划线", select: "选择",
   toggleToolsPanel: "切换功能栏", thumbnails: "缩略图", searchDocument: "文内搜索", translateAndAsk: "翻译与提问",
   toggleNotesPanel: "切换注释栏", page: "第 {page} 页", pageNotes: "第 {page} 页注释", itemCount: "{count} 条",
   noteHint: "标注后点击右下角小图标，在这里新建注释", deleteNote: "删除注释",
@@ -2491,14 +2502,15 @@ export function App() {
   const addAnnotation = (
     page: number,
     geometry: AnnotationRect | AnnotationGeometry,
-    style: AnnotationStyle | { style?: AnnotationStyle; kind?: AnnotationKind; textRange?: TextAnnotationRange } = tool.style
+    style: AnnotationStyle | { style?: AnnotationStyle; kind?: AnnotationKind; textRange?: TextAnnotationRange } = "highlight"
   ) => {
     if (!paperKey) return;
 
     const rect = "rect" in geometry ? geometry.rect : geometry;
     const rects = "rect" in geometry ? geometry.rects : undefined;
+    const stroke = "rect" in geometry ? geometry.stroke : undefined;
     const textSelectionRects = "rect" in geometry ? geometry.textSelectionRects : undefined;
-    const annotationStyle = typeof style === "string" ? style : style.style ?? tool.style;
+    const annotationStyle = stroke ? "ink" : typeof style === "string" ? style : style.style ?? "highlight";
     const annotationKind = typeof style === "string" ? "area" : style.kind ?? "area";
     const textRange = typeof style === "string" ? undefined : style.textRange;
     const now = new Date().toISOString();
@@ -2508,6 +2520,7 @@ export function App() {
       page,
       rect,
       rects,
+      stroke,
       textSelectionRects,
       color: tool.color,
       style: annotationStyle,
@@ -2521,7 +2534,7 @@ export function App() {
 
     setAnnotations((items) => [annotation, ...items]);
     setActiveAnnotationId(null);
-    setPendingAnnotationId(annotation.id);
+    setPendingAnnotationId(annotationStyle === "ink" ? null : annotation.id);
     setActivePage(page);
     setReading((state) => ({ ...state, currentPage: normalizeDisplayPage(page, state) }));
   };
@@ -2900,8 +2913,8 @@ export function App() {
               onClick={() => setTool((current) => ({ ...current, color }))}
             />
           ))}
-          <ToolButton icon={<Highlighter size={17} />} label={t("highlight")} styleName="highlight" tool={tool} onSelect={(style) => setTool((current) => ({ ...current, style, mode: "annotate" }))} />
-          <ToolButton icon={<Underline size={17} />} label={t("underline")} styleName="underline" tool={tool} onSelect={(style) => setTool((current) => ({ ...current, style, mode: "annotate" }))} />
+          <ToolButton icon={<Highlighter size={17} />} label={t("highlighter")} styleName="highlight" tool={tool} onSelect={(style) => setTool((current) => ({ ...current, style, mode: "annotate" }))} />
+          <ToolButton icon={<Pencil size={17} />} label={t("doodle")} styleName="ink" tool={tool} onSelect={(style) => setTool((current) => ({ ...current, style, mode: "annotate" }))} />
           <button
             className={tool.mode === "select" ? "active" : ""}
             title={t("select")}
@@ -3222,9 +3235,9 @@ function ToolButton({
 }: {
   icon: ReactNode;
   label: string;
-  styleName: AnnotationStyle;
+  styleName: AnnotationTool["style"];
   tool: AnnotationTool;
-  onSelect: (style: AnnotationStyle) => void;
+  onSelect: (style: AnnotationTool["style"]) => void;
 }) {
   return (
     <button className={tool.mode === "annotate" && tool.style === styleName ? "active" : ""} title={label} onClick={() => onSelect(styleName)}>
@@ -3234,6 +3247,7 @@ function ToolButton({
 }
 
 function styleLabel(style: AnnotationStyle, t: (key: string) => string) {
+  if (style === "ink") return t("doodle");
   if (style === "underline") return t("underline");
   return t("highlight");
 }
@@ -3616,6 +3630,7 @@ function PdfPageView({
   const textLayerRef = useRef<HTMLDivElement | null>(null);
   const [pageSize, setPageSize] = useState(initialPageSize ?? getFallbackPageSize(reading));
   const [draftGeometry, setDraftGeometry] = useState<AnnotationGeometry | null>(null);
+  const [draftInk, setDraftInk] = useState<AnnotationPoint[] | null>(null);
   const [colorPanelOpen, setColorPanelOpen] = useState(false);
   const [textModel, setTextModel] = useState<TextPageModel | null>(null);
   const [renderEngine, setRenderEngine] = useState<"pdfium" | "pdfjs" | "pdfjs-fallback" | "pending">("pending");
@@ -3628,11 +3643,18 @@ function PdfPageView({
     return { ...textModel, mathUnits, selectionLines: buildSelectionLines(textModel.lines, mathUnits) };
   }, [textModel, renderEngine]);
   const pageAnnotations = useMemo(
-    () => annotations.map((annotation) => resolveTextHighlight(annotation, selectionModel, pageSize)),
-    [annotations, selectionModel, pageSize]
+    () => annotations.map((annotation) => {
+      if (annotation.style === "ink" && annotation.stroke?.length) {
+        const stroke = annotation.stroke.map((point) => rotateInkPoint(point, reading.rotation));
+        return { ...annotation, stroke, rect: inkBounds(stroke, pageSize) };
+      }
+      return resolveTextHighlight(annotation, selectionModel, pageSize);
+    }),
+    [annotations, selectionModel, pageSize, reading.rotation]
   );
   const [textSelectionDraft, setTextSelectionDraft] = useState<{ start: number; end: number } | null>(null);
-  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const annotationDragRef = useRef<AnnotationDrag | null>(null);
+  const inkFrameRef = useRef<number | null>(null);
   const textDragStartRef = useRef<number | null>(null);
   const textDragAngleRef = useRef(0);
   const textDragEndRef = useRef<number | null>(null);
@@ -3963,6 +3985,7 @@ function PdfPageView({
 
   useEffect(() => () => {
     if (textSelectionFrameRef.current !== null) cancelAnimationFrame(textSelectionFrameRef.current);
+    if (inkFrameRef.current !== null) cancelAnimationFrame(inkFrameRef.current);
   }, []);
 
   const getPoint = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -3981,6 +4004,25 @@ function PdfPageView({
     width: Math.abs(end.x - start.x) / pageSize.width,
     height: Math.abs(end.y - start.y) / pageSize.height
   });
+
+  const normalizePoint = (point: AnnotationPoint) => ({
+    x: point.x / pageSize.width,
+    y: point.y / pageSize.height
+  });
+
+  const endAnnotationDrag = (pointerId: number) => {
+    const drag = annotationDragRef.current;
+    if (drag?.pointerId !== pointerId) return null;
+
+    annotationDragRef.current = null;
+    if (inkFrameRef.current !== null) {
+      cancelAnimationFrame(inkFrameRef.current);
+      inkFrameRef.current = null;
+    }
+    setDraftInk(null);
+    setDraftGeometry(null);
+    return drag;
+  };
 
   const selectTextWithPdfium = async (start: { x: number; y: number }, end: { x: number; y: number }) => {
     if (!pdfData || !window.pdfReadingText?.selectText) return null;
@@ -4003,15 +4045,17 @@ function PdfPageView({
     : undefined;
   const pendingAnnotation = pageAnnotations.find((annotation) => annotation.id === pendingAnnotationId);
   const activeAnnotation = pageAnnotations.find((annotation) => annotation.id === activeAnnotationId);
+  const inkWidth = 2 * reading.scale;
 
   return (
     <div
       className="page-layer"
       data-page-number={pageNumber}
       data-render-engine={renderEngine}
+      data-tool={tool.mode === "annotate" ? tool.style : "select"}
       style={{ width: pageSize.width, height: pageSize.height, "--text-hit-slop": `${Math.min(0.02 + reading.scale * 0.018, 0.065)}em` } as CSSProperties}
       onPointerDown={(event) => {
-        if (!pageSize.width || event.button !== 0) return;
+        if (!pageSize.width || !pageSize.height || event.button !== 0 || annotationDragRef.current) return;
         onClearSelection();
         if (tool.mode === "select") {
           if (textSelection) onClearTextSelection();
@@ -4019,25 +4063,63 @@ function PdfPageView({
         }
         event.currentTarget.setPointerCapture(event.pointerId);
         const point = getPoint(event);
-        dragStartRef.current = point;
-        setDraftGeometry({ rect: normalizeRect(point, point) });
+        const stroke = tool.style === "ink" ? [normalizePoint(point)] : undefined;
+        annotationDragRef.current = { pointerId: event.pointerId, start: point, stroke };
+        if (stroke) setDraftInk([...stroke]);
+        else setDraftGeometry({ rect: normalizeRect(point, point) });
       }}
       onPointerMove={(event) => {
-        if (tool.mode === "select") return;
-        if (!dragStartRef.current) return;
-        setDraftGeometry({ rect: normalizeRect(dragStartRef.current, getPoint(event)) });
+        const drag = annotationDragRef.current;
+        if (drag?.pointerId !== event.pointerId) return;
+        if (!(event.buttons & 1)) {
+          endAnnotationDrag(event.pointerId);
+          return;
+        }
+        const point = getPoint(event);
+        if (!drag.stroke) {
+          setDraftGeometry({ rect: normalizeRect(drag.start, point) });
+          return;
+        }
+
+        const lastPoint = drag.stroke[drag.stroke.length - 1];
+        if (Math.hypot(point.x - lastPoint.x * pageSize.width, point.y - lastPoint.y * pageSize.height) < 0.8) return;
+        drag.stroke.push(normalizePoint(point));
+        if (inkFrameRef.current !== null) return;
+        inkFrameRef.current = requestAnimationFrame(() => {
+          inkFrameRef.current = null;
+          const stroke = annotationDragRef.current?.stroke;
+          if (stroke) setDraftInk([...stroke]);
+        });
       }}
       onPointerUp={(event) => {
-        if (tool.mode === "select") return;
-        if (!dragStartRef.current) return;
-        const startPoint = dragStartRef.current;
+        const drag = endAnnotationDrag(event.pointerId);
+        if (!drag) return;
         const endPoint = getPoint(event);
-        const rect = normalizeRect(startPoint, endPoint);
-        dragStartRef.current = null;
-        setDraftGeometry(null);
+        if (drag.stroke) {
+          const end = normalizePoint(endPoint);
+          const last = drag.stroke[drag.stroke.length - 1];
+          if (last.x !== end.x || last.y !== end.y) drag.stroke.push(end);
+
+          // Save points relative to the unrotated page so rotating the view moves the stroke with the PDF.
+          const stroke = drag.stroke.map((point) => rotateInkPoint(point, -reading.rotation));
+          const unrotatedSize = reading.rotation % 180
+            ? { width: pageSize.height, height: pageSize.width }
+            : pageSize;
+          onCreateAnnotation(pageNumber, { rect: inkBounds(stroke, unrotatedSize), stroke });
+          return;
+        }
+
+        const rect = normalizeRect(drag.start, endPoint);
         if (rect.width > 0.01 && rect.height > 0.006) {
           onCreateAnnotation(pageNumber, rect);
         }
+      }}
+      onPointerCancel={(event) => endAnnotationDrag(event.pointerId)}
+      onPointerLeave={(event) => {
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) endAnnotationDrag(event.pointerId);
+      }}
+      onLostPointerCapture={(event) => {
+        if (!(event.buttons & 1)) endAnnotationDrag(event.pointerId);
       }}
     >
       <canvas ref={canvasRef} />
@@ -4181,7 +4263,18 @@ function PdfPageView({
               title={annotation.hasNote ? t("linkedNote", { index: noteIndex }) : t("annotationWithoutNote")}
             >
               {active && annotation.style === "highlight" && <HighlightOutline annotation={annotation} pageSize={pageSize} />}
-              {rects.map((rect, index) => (
+              {annotation.style === "ink" && annotation.stroke?.length ? (
+                <>
+                  <InkStroke
+                    points={annotation.stroke}
+                    color={annotation.color}
+                    pageSize={pageSize}
+                    strokeWidth={inkWidth}
+                    bounds={annotation.rect}
+                  />
+                  {annotation.hasNote && <span className="annotation-note-badge" style={noteBadgeStyle(pageSize)}>{noteIndex}</span>}
+                </>
+              ) : rects.map((rect, index) => (
                 <span
                   className="annotation-hit-segment"
                   key={index}
@@ -4251,8 +4344,9 @@ function PdfPageView({
           </div>
         )}
         {draftGeometry && (
-          <div className={`annotation-draft ${tool.style}`} style={markStyle({ ...draftGeometry, id: "draft", paperKey: "", page: pageNumber, color: tool.color, style: tool.style, kind: "area", hasNote: false, note: "", createdAt: "", updatedAt: "" }, pageSize)} />
+          <div className="annotation-draft highlight" style={markStyleForRect(draftGeometry.rect, tool.color, pageSize)} />
         )}
+        {draftInk && <InkStroke points={draftInk} color={tool.color} pageSize={pageSize} strokeWidth={inkWidth} />}
       </div>
     </div>
   );
@@ -4336,7 +4430,7 @@ function AnnotationVisual({
   annotation: PaperAnnotation;
   pageSize: { width: number; height: number };
 }) {
-  if (annotation.style === "highlight") return null;
+  if (annotation.style === "highlight" || annotation.style === "ink") return null;
   const rects = annotationRects(annotation);
   if (!rects.length) return null;
   const bounds = boundingAnnotationRect(rects);
