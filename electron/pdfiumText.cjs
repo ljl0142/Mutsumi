@@ -28,8 +28,7 @@ function selectScriptPath() {
 }
 
 function bundledPdfiumPath() {
-  const executable = process.platform === "win32" ? "pdfium-runtime.exe" : "pdfium-runtime";
-  return path.join(runtimeRoot(), executable);
+  return path.join(runtimeRoot(), "..", "win7-python", "python.exe");
 }
 
 function ensureDirectory(directory) {
@@ -141,12 +140,15 @@ function runPdfiumProcess(command, args, request, targetScript = scriptPath()) {
       }
     });
 
+    child.stdin.on("error", () => {
+      // The child exit reports load failures, including missing runtime DLLs.
+    });
     child.stdin.end(stringifyAsciiJson(request));
   });
 }
 
 function runBundledPdfiumProcess(mode, request) {
-  return runPdfiumProcess(bundledPdfiumPath(), [mode], request, null);
+  return runPdfiumProcess(bundledPdfiumPath(), ["-B", "-X", "utf8", path.join(runtimeRoot(), "pdfium_runtime.py"), mode], request, null);
 }
 
 async function extractPageTextWithPdfium(request) {

@@ -786,7 +786,7 @@ button:where(.brand-open-button, .toolbar > button, .view-menu > button, .annota
 }
 
 .annotation-visual.highlight {
-  background: color-mix(in srgb, var(--highlight-color) 82%, transparent);
+  background: var(--highlight-fill);
   mix-blend-mode: darken;
 }
 
@@ -800,7 +800,7 @@ button:where(.brand-open-button, .toolbar > button, .view-menu > button, .annota
 }
 
 .annotation-segment.highlight {
-  background: color-mix(in srgb, var(--highlight-color) 82%, transparent);
+  background: var(--highlight-fill);
 }
 
 .annotation-visual.underline {
@@ -821,7 +821,7 @@ button:where(.brand-open-button, .toolbar > button, .view-menu > button, .annota
 
 .annotation-visual.box {
   border: 2px solid var(--mark-color);
-  background: color-mix(in srgb, var(--mark-color) 14%, transparent);
+  background: var(--mark-box-fill);
 }
 
 .annotation-mark:focus-visible {
@@ -934,14 +934,14 @@ button:where(.brand-open-button, .toolbar > button, .view-menu > button, .annota
 }
 
 .annotation-draft.highlight {
-  background: color-mix(in srgb, var(--mark-color) 48%, transparent);
-  outline: 1px dashed color-mix(in srgb, var(--mark-color) 72%, var(--accent));
+  background: var(--mark-draft-fill);
+  outline: 1px dashed var(--mark-color);
   mix-blend-mode: darken;
 }
 
 .annotation-draft.box {
   border: 2px dashed var(--mark-color);
-  background: color-mix(in srgb, var(--mark-color) 12%, transparent);
+  background: var(--mark-box-fill);
 }
 
 .empty-stage {

@@ -34,6 +34,8 @@ local-runtime/translator/translator
 pdf-reading-data/
 coverage/
 server/data/
+.win7-toolchain/
+local-runtime/win7-python/
 
 *.log
 *.tsbuildinfo

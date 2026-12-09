@@ -1,7 +1,7 @@
 {
   "name": "mutsumi",
-  "version": "0.1.1",
-  "description": "Mumi, a local-first PDF reading and annotation app.",
+  "version": "0.1.1-win7.1",
+  "description": "Mumi PDF reader and annotation app for Windows 7 SP1 x64.",
   "author": "AliceWonderland",
   "private": true,
   "type": "module",
@@ -16,16 +16,15 @@
     "desktop": "npm run build && electron electron/main.cjs",
     "preview": "vite preview --host 127.0.0.1",
     "service:dev": "node server/index.cjs",
-    "pdfium:prepare": "node scripts/prepare-local-pdfium.cjs",
-    "translator:prepare": "node scripts/prepare-local-translator.cjs",
-    "pack": "npm run package:check && npm run package:clean-runtime && npm run pdfium:prepare && npm run translator:prepare && npm run build && set ELECTRON_BUILDER_CACHE=.builder-cache&& electron-builder --dir",
-    "dist": "npm run package:check && npm run package:clean-runtime && npm run pdfium:prepare && npm run translator:prepare && npm run build && set ELECTRON_BUILDER_CACHE=.builder-cache&& electron-builder",
+    "win7-runtime:prepare": "python scripts/prepare-win7-runtime.py",
+    "pack": "npm run package:check && npm run win7-runtime:prepare && npm run build && set ELECTRON_BUILDER_CACHE=.builder-cache&& electron-builder --dir --publish never",
+    "dist": "npm run package:check && npm run win7-runtime:prepare && npm run build && set ELECTRON_BUILDER_CACHE=.builder-cache&& electron-builder --publish never",
     "package:check": "node scripts/check-release-config.cjs",
     "package:clean-runtime": "node scripts/clean-runtime-artifacts.cjs"
   },
   "build": {
-    "appId": "com.mutsumi.app",
-    "productName": "Mumi",
+    "appId": "com.mutsumi.app.win7",
+    "productName": "Mumi Win7",
     "electronDist": "node_modules/electron/dist",
     "directories": {
       "output": "release"
@@ -54,7 +53,15 @@
           "!**/*.pyc",
           "!**/*.pyo",
           "!**/.DS_Store",
-          "!**/Thumbs.db"
+          "!**/Thumbs.db",
+          "!pdfium/_internal",
+          "!pdfium/_internal/**",
+          "!pdfium/pdfium-runtime.exe",
+          "!translator/_internal",
+          "!translator/_internal/**",
+          "!translator/translator.exe",
+          "!translator/python",
+          "!translator/python/**"
         ]
       }
     ],
@@ -75,13 +82,12 @@
       "allowToChangeInstallationDirectory": true
     }
   },
-  "dependencies": {},
   "devDependencies": {
-    "@vitejs/plugin-react": "^5.0.0",
     "@types/react": "^19.2.15",
     "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^5.0.0",
     "eld": "2.1.1",
-    "electron": "^33.2.1",
+    "electron": "22.3.27",
     "electron-builder": "^26.8.1",
     "lucide-react": "^0.468.0",
     "pdfjs-dist": "^4.10.38",

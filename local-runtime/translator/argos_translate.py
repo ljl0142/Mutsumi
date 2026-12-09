@@ -1,6 +1,9 @@
 import json
+import os
 import re
 import sys
+from pathlib import Path
+from typing import List
 
 
 if hasattr(sys.stdin, "reconfigure"):
@@ -19,14 +22,22 @@ def fail(message: str) -> None:
 def main() -> None:
     try:
         import ctranslate2
-        from argostranslate import package
+        import sentencepiece
     except Exception as error:
-        fail(f"Argos Translate is not available: {error}\nRun: pip install argostranslate")
+        fail(f"Local translation runtime is not available: {error}")
 
-    installed_packages = package.get_installed_packages()
+    package_dir = Path(os.environ.get(
+        "ARGOS_PACKAGES_DIR",
+        Path(__file__).with_name("argos-data") / "argos-translate" / "packages",
+    ))
+    packages = {}
+    for metadata_file in sorted(package_dir.glob("*/metadata.json")):
+        metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
+        pair = (metadata["from_code"], metadata["to_code"])
+        packages[pair] = (metadata_file.parent, metadata.get("target_prefix", ""))
     translator_cache = {}
 
-    def split_text(text: str) -> list[str]:
+    def split_text(text: str) -> List[str]:
         pieces = []
         for paragraph in re.split(r"(\n+)", text):
             if not paragraph:
@@ -41,17 +52,6 @@ def main() -> None:
             )
         return pieces
 
-    def get_package(source_language: str, target_language: str):
-        for item in installed_packages:
-            if item.from_code == source_language and item.to_code == target_language:
-                return item
-        available = ", ".join(f"{item.from_code}->{item.to_code}" for item in installed_packages) or "none"
-        raise RuntimeError(
-            f"Missing Argos language package: {source_language} -> {target_language}.\n"
-            f"Installed packages: {available}.\n"
-            "Install the matching Argos Translate language package."
-        )
-
     def translate_request(request):
         text = str(request.get("text") or "")
         source_language = str(request.get("sourceLanguage") or "en")
@@ -64,18 +64,21 @@ def main() -> None:
         cache_key = (source_language, target_language)
         cached = translator_cache.get(cache_key)
         if cached is None:
-            argos_package = get_package(source_language, target_language)
+            if cache_key not in packages:
+                raise RuntimeError(f"Missing Argos language package: {source_language} -> {target_language}.")
+            model_dir, prefix = packages[cache_key]
+            tokenizer = sentencepiece.SentencePieceProcessor(model_file=str(model_dir / "sentencepiece.model"))
             translator = ctranslate2.Translator(
-                str(argos_package.package_path / "model"),
+                str(model_dir / "model"),
                 device="cpu",
                 inter_threads=1,
                 intra_threads=0,
                 compute_type="auto",
             )
-            cached = (argos_package, translator)
+            cached = (tokenizer, prefix, translator)
             translator_cache[cache_key] = cached
 
-        argos_package, translator = cached
+        tokenizer, prefix, translator = cached
         pieces = split_text(text)
         translated_pieces = []
         batch = []
@@ -86,13 +89,13 @@ def main() -> None:
                 translated_pieces.append(piece)
                 continue
             translated_pieces.append("")
-            batch.append(argos_package.tokenizer.encode(piece.strip()))
+            batch.append(tokenizer.encode(piece.strip(), out_type=str))
             batch_indexes.append(index)
 
         if batch:
             target_prefix = None
-            if argos_package.target_prefix:
-                target_prefix = [[argos_package.target_prefix]] * len(batch)
+            if prefix:
+                target_prefix = [[prefix]] * len(batch)
 
             translated_batches = translator.translate_batch(
                 batch,
@@ -104,9 +107,9 @@ def main() -> None:
             )
 
             for index, translated_batch in zip(batch_indexes, translated_batches):
-                value = argos_package.tokenizer.decode(translated_batch.hypotheses[0])
-                if argos_package.target_prefix and value.startswith(argos_package.target_prefix):
-                    value = value[len(argos_package.target_prefix) :]
+                value = tokenizer.decode_pieces(translated_batch.hypotheses[0]).replace("▁", " ").replace("_", " ")
+                if prefix and value.startswith(prefix):
+                    value = value[len(prefix) :]
                 translated_pieces[index] = value.strip()
 
         separator = "" if target_language.startswith("zh") else " "

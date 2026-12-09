@@ -5478,8 +5478,14 @@ function markStyleForRect(rect: AnnotationRect, color: string, pageSize: { width
   return {
     ...rectToStyle(rect, pageSize),
     "--mark-color": color,
-    "--highlight-color": highlightDisplayColor(color)
+    "--highlight-fill": colorWithOpacity(highlightDisplayColor(color), "d1"),
+    "--mark-draft-fill": colorWithOpacity(color, "7a"),
+    "--mark-box-fill": colorWithOpacity(color, "24")
   } as CSSProperties;
+}
+
+function colorWithOpacity(color: string, alpha: string) {
+  return /^#[\da-f]{6}$/i.test(color) ? color + alpha : color;
 }
 
 function markStyle(annotation: PaperAnnotation, pageSize: { width: number; height: number }, orderIndex?: number) {
@@ -5519,7 +5525,7 @@ function segmentStyleForRect(
     width: Number(segment.width),
     height: Number(segment.height),
     "--mark-color": color,
-    "--highlight-color": highlightDisplayColor(color)
+    "--highlight-fill": colorWithOpacity(highlightDisplayColor(color), "d1")
   } as CSSProperties;
 }
 

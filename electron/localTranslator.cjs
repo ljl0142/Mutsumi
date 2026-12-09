@@ -37,6 +37,7 @@ function bundledPythonCandidates() {
   const runtimeRoot = bundledRuntimeRoot();
   if (process.platform === "win32") {
     return [
+      path.join(runtimeRoot, "..", "win7-python", "python.exe"),
       path.join(runtimeRoot, "python", "python.exe"),
       path.join(runtimeRoot, "python", "Scripts", "python.exe")
     ];

@@ -12,9 +12,9 @@
   --primary-hover: #074f96;
   --primary-text: #fff;
   --hover-background: #eeeeef;
-  --selected-background: color-mix(in srgb, var(--accent) 9%, var(--surface));
-  --selected-border: color-mix(in srgb, var(--accent) 38%, var(--surface));
-  --scrollbar: color-mix(in srgb, var(--text) 38%, var(--surface));
+  --selected-background: #e8f1f9;
+  --selected-border: #9ec2e4;
+  --scrollbar: #aaa;
   --popover-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
   --danger: #9b4545;
   --danger-strong: #8c3232;
@@ -38,7 +38,9 @@
   --primary-hover: #aacce3;
   --primary-text: #17364a;
   --hover-background: #ebd6df;
-  --selected-background: color-mix(in srgb, var(--primary) 55%, var(--surface));
+  --selected-background: #dbe9f4;
+  --selected-border: #b1c0cd;
+  --scrollbar: #b0aaad;
 }
 
 :root[data-theme="morning-gold"] {
@@ -54,17 +56,13 @@
   --primary-hover: #e7bf31;
   --primary-text: #332900;
   --hover-background: #f2ebd6;
-  --selected-background: color-mix(in srgb, var(--primary) 34%, var(--surface));
+  --selected-background: #fbedbb;
+  --selected-border: #c9be9b;
+  --scrollbar: #b0ada3;
 }
 
 :root:is([data-theme="summer-night"], [data-theme="pine"]) {
   color-scheme: dark;
-  --border: color-mix(in srgb, var(--text) 22%, var(--surface));
-  --control-border: color-mix(in srgb, var(--text) 38%, var(--surface));
-  --hover-background: color-mix(in srgb, var(--accent) 15%, var(--surface));
-  --selected-background: color-mix(in srgb, var(--primary) 68%, var(--surface));
-  --selected-border: color-mix(in srgb, var(--accent) 64%, var(--surface));
-  --primary-hover: color-mix(in srgb, var(--primary) 88%, var(--chrome));
   --popover-shadow: 0 8px 24px rgb(0 0 0 / 0.34);
   --danger: #ffc0bb;
   --danger-strong: #ffc0bb;
@@ -81,6 +79,13 @@
   --text-muted: #b8c6e1;
   --accent: #d2c0f4;
   --primary: #645188;
+  --border: #476083;
+  --control-border: #6b7f9c;
+  --hover-background: #334b77;
+  --selected-background: #4b487c;
+  --selected-border: #8f8ebf;
+  --primary-hover: #5a4c81;
+  --scrollbar: #6b7f9c;
 }
 
 :root[data-theme="pine"] {
@@ -91,6 +96,13 @@
   --text-muted: #b6d1bf;
   --accent: #c6e4ae;
   --primary: #4a792f;
+  --border: #356155;
+  --control-border: #5b8074;
+  --hover-background: #1e513d;
+  --selected-background: #32642d;
+  --selected-border: #7fa67e;
+  --primary-hover: #41702d;
+  --scrollbar: #5b8074;
 }
 
 :root[data-theme]:not([data-theme="default"]) {

@@ -14,11 +14,12 @@ const splashByWebContentsId = new Map();
 let localTranslatorModule = null;
 let ocrTextModule = null;
 
-app.setName("Mutsumi");
+const appName = "Mumi Win7";
+app.setName(appName);
 Menu.setApplicationMenu(null);
 
 function bootstrapConfigDir() {
-  return path.join(app.getPath("appData"), "Mutsumi");
+  return path.join(app.getPath("appData"), appName);
 }
 
 function bootstrapConfigPath() {
@@ -56,10 +57,9 @@ function resolveConfiguredUserDataDir() {
   return null;
 }
 
-const configuredUserDataDir = resolveConfiguredUserDataDir();
-if (configuredUserDataDir) {
-  app.setPath("userData", configuredUserDataDir);
-}
+const configuredUserDataDir = resolveConfiguredUserDataDir() ?? bootstrapConfigDir();
+fs.mkdirSync(configuredUserDataDir, { recursive: true });
+app.setPath("userData", configuredUserDataDir);
 
 function storageDir() {
   const dir = path.join(app.getPath("userData"), "storage");
@@ -211,7 +211,7 @@ function createSplashWindow() {
     frame: false,
     show: true,
     alwaysOnTop: true,
-    title: "Mumi",
+    title: appName,
     icon: iconPath(),
     backgroundColor: "#ffffff",
     webPreferences: {
@@ -300,7 +300,7 @@ function createSplashWindow() {
         <div class="wrap">
           <div class="mark">${splashIcon ? `<img src="${splashIcon}" alt="" />` : ""}</div>
           <div>
-            <strong>Mumi</strong>
+            <strong>${appName}</strong>
             <span>正在启动...</span>
           </div>
           <div class="bar"></div>
@@ -320,7 +320,7 @@ function createWindow() {
     minWidth: 980,
     minHeight: 680,
     show: false,
-    title: "Mumi",
+    title: appName,
     icon: iconPath(),
     backgroundColor: "#ffffff",
     ...titleBarOptions,
