@@ -3,12 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Mutsumi</title>
+    <title>Mumi</title>
     <script>
       try {
         document.documentElement.dataset.theme = localStorage.getItem("mutsumi:app-theme") || "default";
       } catch {
         document.documentElement.dataset.theme = "default";
+      }
+
+      const overlay = navigator.windowControlsOverlay;
+      if (window.pdfReadingApp && overlay) {
+        const updateTitleBar = () => {
+          document.documentElement.toggleAttribute("data-window-controls-overlay", overlay.visible);
+        };
+        overlay.addEventListener("geometrychange", updateTitleBar);
+        updateTitleBar();
       }
     </script>
     <link rel="stylesheet" href="/src/themes.css" />
@@ -23,6 +32,47 @@
 
       body {
         background: var(--surface);
+      }
+
+      .window-title-bar {
+        display: none;
+      }
+
+      :root[data-window-controls-overlay] .window-title-bar {
+        display: block;
+        height: env(titlebar-area-height, 0px);
+        background: var(--chrome);
+        color: var(--text);
+      }
+
+      .window-title {
+        display: flex;
+        height: 100%;
+        align-items: center;
+        gap: 8px;
+        margin-left: env(titlebar-area-x, 0px);
+        width: env(titlebar-area-width, 100%);
+        box-sizing: border-box;
+        padding: 0 10px;
+        overflow: hidden;
+        font: 12px "Segoe UI", system-ui, sans-serif;
+        user-select: none;
+        -webkit-app-region: drag;
+      }
+
+      .window-title img {
+        width: 16px;
+        height: 16px;
+        object-fit: contain;
+      }
+
+      :root:is([data-theme="summer-night"], [data-theme="pine"]) .window-title img {
+        background: var(--pdf-paper);
+        border-radius: 3px;
+      }
+
+      :root[data-window-controls-overlay] #root {
+        height: calc(100% - env(titlebar-area-height, 0px));
       }
 
       .boot-shell {
@@ -75,6 +125,9 @@
     </style>
   </head>
   <body>
+    <div class="window-title-bar" aria-hidden="true">
+      <div class="window-title"><img src="/build/icon.png" alt="" />Mumi</div>
+    </div>
     <div id="root">
       <div class="boot-shell">
         <div class="boot-toolbar"></div>

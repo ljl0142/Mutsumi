@@ -13,6 +13,19 @@ function makeChild() {
   return child;
 }
 
+test("requests keep Chinese and supplementary characters across Windows stdin encodings", async () => {
+  const child = makeChild();
+  const worker = connectTranslatorWorker(child, 1000, () => {});
+  let wire = "";
+  child.stdin.on("data", (data) => { wire += data.toString("utf8"); });
+  const request = { text: "求取最大值 📝", sourceLanguage: "zh", targetLanguage: "en" };
+  const translated = worker.translate(request);
+  child.stdout.write('{"ok":true,"result":"Find the maximum value"}\n');
+  assert.equal(await translated, "Find the maximum value");
+  assert.doesNotMatch(wire, /[^\x00-\x7f]/);
+  assert.deepEqual(JSON.parse(wire), request);
+});
+
 test("a timed-out worker cannot return a result to another request", async () => {
   const oldChild = makeChild();
   let closed = 0;

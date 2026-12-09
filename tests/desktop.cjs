@@ -5,7 +5,8 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { setTimeout: delay } = require("node:timers/promises");
 const electron = require("electron");
-const { fixture } = require("./pdfFixture.cjs");
+const { fixture, translationFixture } = require("./pdfFixture.cjs");
+const { titleBarOptions, bindTitleBarTheme } = require("../electron/windowTitleBar.cjs");
 
 if (typeof electron === "string") {
   const temp = fs.realpathSync(os.tmpdir());
@@ -41,19 +42,29 @@ async function until(description, condition) {
   throw new Error(`Timed out waiting for ${description}`);
 }
 
-async function openReader() {
+async function openReader({ themedTitleBar = false } = {}) {
   const win = new BrowserWindow({
     width: 1440, height: 1000, show: false,
+    ...(themedTitleBar ? titleBarOptions : {}),
     webPreferences: {
-      offscreen: true, backgroundThrottling: false, contextIsolation: true, sandbox: true,
+      offscreen: !themedTitleBar, backgroundThrottling: false, contextIsolation: true, sandbox: true,
       preload: path.join(root, "electron", "preload.cjs")
     }
   });
+  const titleBarColors = [];
+  if (themedTitleBar) {
+    const updateOverlay = win.setTitleBarOverlay.bind(win);
+    win.setTitleBarOverlay = (colors) => {
+      updateOverlay(colors);
+      titleBarColors.push(colors);
+    };
+    bindTitleBarTheme(win);
+  }
   const evaluate = (source) => win.webContents.executeJavaScript(source);
   await win.loadFile(path.join(root, "dist", "index.html"));
   await until("file picker", () => evaluate('Boolean(document.querySelector("input[type=file]"))'));
   assert.equal(await evaluate('typeof window.pdfReadingStorage.saveDocument'), "function");
-  const open = async (name = fileName) => {
+  const open = async (name = fileName, data = pdf) => {
     await evaluate(`(${(name, base64) => {
       const bytes = Uint8Array.from(atob(base64), (value) => value.charCodeAt(0));
       const transfer = new DataTransfer();
@@ -61,12 +72,12 @@ async function openReader() {
       const input = document.querySelector("input[type=file]");
       input.files = transfer.files;
       input.dispatchEvent(new Event("change", { bubbles: true }));
-    }})(${JSON.stringify(name)}, ${JSON.stringify(pdf.toString("base64"))})`);
+    }})(${JSON.stringify(name)}, ${JSON.stringify(data.toString("base64"))})`);
     await until("PDF page", () => evaluate('Boolean(document.querySelector(".page-input:enabled"))'));
   };
   win.webContents.debugger.attach("1.3");
   return {
-    open, evaluate, win,
+    open, evaluate, win, titleBarColors,
     close: () => {
       const closed = new Promise((resolve) => win.once("closed", resolve));
       win.close();
@@ -107,7 +118,15 @@ function selectionRects(reader) {
 
 async function verify() {
   let reader = await openReader();
+  assert.deepEqual(
+    await reader.evaluate('Array.from(document.querySelector(".brand-block").children, (item) => item.tagName)'),
+    ["IMG", "BUTTON", "BUTTON"]
+  );
   await reader.open();
+  assert.equal(
+    await reader.evaluate('document.querySelector(".brand-open-button:last-of-type + .brand-file-name")?.textContent'),
+    fileName
+  );
   await drag(reader, 1, [91, 423], [116, 423]);
   const [short] = await selectionRects(reader);
   assert.ok(short.height > 0);
@@ -162,11 +181,12 @@ async function verifyAssistant() {
   const result = () => reader.evaluate('document.querySelector(".ai-result-placeholder pre")?.textContent ?? null');
   const history = () => reader.evaluate('Array.from(document.querySelectorAll(".ai-history-card"), (card) => card.innerText)');
   const start = async (word, y, index) => {
-    await drag(reader, 1, [91, y], [135, y]);
+    await drag(reader, 1, [91, y], [265, y]);
     await click(reader, ".selection-toolbar button", 1);
     await click(reader, ".ai-run-button");
     await until(`mock request ${index + 1}`, () => pending[index]);
     assert.match(pending[index].request.text, new RegExp(`^${word}`));
+    assert.equal(pending[index].request.targetLanguage, "zh");
   };
   await reader.open("assistant-source.pdf");
   await start("Alpha", 423, 0);
@@ -175,8 +195,25 @@ async function verifyAssistant() {
   await delay(100);
   assert.equal(await result(), null);
   assert.deepEqual(await history(), []);
-  pending[1].reply("current answer");
-  await until("matching AI result", async () => await result() === "current answer");
+  const longAnswer = "https://example.test/" + "a".repeat(160);
+  pending[1].reply(longAnswer);
+  await until("matching AI result", async () => await result() === longAnswer);
+  assert.equal(await reader.evaluate(`(() => {
+    const panel = document.querySelector(".ai-panel");
+    return panel.scrollWidth <= panel.clientWidth + 1;
+  })()`), true);
+
+  await click(reader, ".ai-mode-switch button", 1);
+  await reader.evaluate('document.querySelector(".ai-question-input").focus()');
+  await reader.win.webContents.debugger.sendCommand("Input.insertText", { text: "What does this mean?" });
+  const questionInput = await reader.evaluate(`(() => {
+    const input = document.querySelector(".ai-question-input");
+    const style = getComputedStyle(input);
+    return { value: input.value, style: style.outlineStyle, extent: parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset) };
+  })()`);
+  assert.equal(questionInput.value, "What does this mean?");
+  assert.equal(questionInput.style, "solid");
+  assert.ok(questionInput.extent <= 0, "The focus outline must stay inside the textarea.");
 
   await start("Charlie", 389, 2);
   await reader.open("assistant-other.pdf");
@@ -193,7 +230,39 @@ async function verifyAssistant() {
 }
 
 async function verifyThemes() {
-  const reader = await openReader();
+  const themedTitleBar = Boolean(titleBarOptions.titleBarOverlay);
+  const reader = await openReader({ themedTitleBar });
+  const verifyTitleBar = async (reader, toolbar) => {
+    if (!themedTitleBar) return;
+
+    const titleBar = await reader.evaluate(`(() => {
+      const style = getComputedStyle(document.documentElement);
+      const bar = document.querySelector(".window-title-bar");
+      const controls = navigator.windowControlsOverlay.getTitlebarAreaRect();
+      return {
+        visible: navigator.windowControlsOverlay.visible,
+        height: bar.offsetHeight,
+        dragRegion: getComputedStyle(bar.firstElementChild).getPropertyValue("-webkit-app-region"),
+        background: getComputedStyle(bar).backgroundColor,
+        toolbarTop: document.querySelector(".top-bar").getBoundingClientRect().top,
+        titleWidth: bar.firstElementChild.getBoundingClientRect().width,
+        availableWidth: controls.width,
+        colors: {
+          color: style.getPropertyValue("--chrome").trim(),
+          symbolColor: style.getPropertyValue("--text").trim()
+        }
+      };
+    })()`);
+    assert.ok(titleBar.height > 0, JSON.stringify(titleBar));
+    assert.equal(titleBar.toolbarTop, titleBar.height);
+    assert.equal(titleBar.dragRegion, "drag");
+    assert.equal(titleBar.titleWidth, titleBar.availableWidth);
+    assert.equal(titleBar.background, toolbar);
+    await until("native caption theme update", () => {
+      const current = reader.titleBarColors.at(-1);
+      return current?.color === titleBar.colors.color && current?.symbolColor === titleBar.colors.symbolColor;
+    });
+  };
   await click(reader, ".brand-open-button");
   const options = await reader.evaluate(`Array.from(document.querySelectorAll('select[name="app-theme"] option'), option => option.textContent)`);
   assert.deepEqual(options, ["默认（浅色）", "淡水玫瑰", "夏夜冷梦", "晨雾凝金", "青山松柏"]);
@@ -219,16 +288,86 @@ async function verifyThemes() {
       };
     }})(${JSON.stringify(id)})`);
     assert.deepEqual(active, { stored: id, scheme, workspace, toolbar, primary }, id);
+    await verifyTitleBar(reader, toolbar);
   }
   await reader.close();
 
-  const reopened = await openReader();
+  const reopened = await openReader({ themedTitleBar });
   await click(reopened, ".brand-open-button");
   assert.equal(await reopened.evaluate(`document.querySelector('select[name="app-theme"]').value`), "pine");
+  await verifyTitleBar(reopened, "rgb(0, 45, 34)");
   await reopened.open("theme-fixture.pdf");
   assert.equal(await reopened.evaluate(`getComputedStyle(document.querySelector('.page-layer canvas:not(.highlight-canvas)')).backgroundColor`), "rgb(255, 255, 255)");
   await reopened.close();
   console.log("Five themes switch immediately and restore on reopen, with white PDF paper in dark mode.");
+}
+
+async function verifyTranslationDirections() {
+  const requests = [];
+  const answers = ["1-D array", "1" + "+".repeat(120), "查找最大值"];
+  ipcMain.removeHandler("translator:translate");
+  ipcMain.handle("translator:translate", (_event, request) => {
+    requests.push(request);
+    return answers[requests.length - 1];
+  });
+  const reader = await openReader();
+  await reader.open("translation-fixture.pdf", translationFixture());
+
+  const translate = async (row, end, mode) => {
+    await drag(reader, 1, [90, row], [end, row]);
+    await click(reader, ".selection-toolbar button", 1);
+    await reader.evaluate(`(() => {
+      const menu = document.querySelector(".ai-settings select");
+      menu.value = ${JSON.stringify(mode)};
+      menu.dispatchEvent(new Event("change", { bubbles: true }));
+    })()`);
+    await click(reader, ".ai-run-button");
+  };
+  const waitForResult = (state) => until(`translation result ${state}`, () =>
+    reader.evaluate(`Boolean(document.querySelector('.ai-result-placeholder.${state}'))`));
+
+  for (const [index, row] of [423, 406, 389].entries()) {
+    await translate(row, index === 2 ? 249 : 162, "local");
+    await waitForResult(index === 1 ? "error" : "done");
+    assert.equal(requests[index].sourceLanguage, index === 2 ? "en" : "zh", JSON.stringify(requests[index]));
+    assert.equal(requests[index].targetLanguage, index === 2 ? "zh" : "en", JSON.stringify(requests[index]));
+  }
+
+  assert.match(requests[0].text.replace(/\s/g, ""), /1维的数组/);
+  assert.match(requests[1].text.replace(/\s/g, ""), /求取最大值/);
+  assert.equal(await reader.evaluate('document.querySelectorAll(".ai-history-card").length'), 2);
+
+  const cloudRequests = [];
+  ipcMain.removeHandler("assistant:run");
+  ipcMain.handle("assistant:run", (_event, request) => {
+    cloudRequests.push(request);
+    return cloudRequests.length === 3
+      ? { ok: false, error: "FREE_SERVICE_FAILED" }
+      : { ok: true, value: "Cloud translation" };
+  });
+
+  await translate(423, 162, "cloud");
+  await waitForResult("done");
+  await translate(389, 249, "cloud");
+  await waitForResult("done");
+  assert.deepEqual(cloudRequests.map((request) => request.targetLanguage), ["en", "zh"]);
+
+  answers.push("Find the maximum value.");
+  await translate(406, 162, "auto");
+  await waitForResult("done");
+  assert.equal(cloudRequests[2].targetLanguage, "en");
+  assert.equal(requests[3].sourceLanguage, "zh");
+  assert.equal(requests[3].targetLanguage, "en");
+
+  for (const mode of ["local", "cloud", "auto"]) {
+    await translate(372, 240, mode);
+    await waitForResult("error");
+    assert.match(await reader.evaluate('document.querySelector(".ai-result-placeholder").textContent'), /暂不支持该语言/);
+  }
+  assert.equal(requests.length, 4);
+  assert.equal(cloudRequests.length, 3);
+  await reader.close();
+  console.log("Local and cloud translate in both directions, auto fallback preserves direction, and unsupported languages never reach a provider.");
 }
 
 app.whenReady().then(async () => {
@@ -245,6 +384,7 @@ app.whenReady().then(async () => {
   await verify();
   await verifyAssistant();
   await verifyThemes();
+  await verifyTranslationDirections();
 }).catch((error) => {
   console.error(error);
   process.exitCode = 1;

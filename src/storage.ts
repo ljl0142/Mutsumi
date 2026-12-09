@@ -73,6 +73,7 @@ type DesktopFileBridge = {
 
 type DesktopAppBridge = {
   ready: () => void;
+  setTitleBarColors: (colors: { color: string; symbolColor: string }) => void;
   getDataDirectory: () => Promise<{ path: string; usingCustom: boolean }>;
   chooseDataDirectory: () => Promise<{ canceled: boolean; path?: string }>;
   setDataDirectory: (payload: { path: string; migrate?: boolean }) => Promise<{ changed: boolean; path: string; restartRequired: boolean }>;

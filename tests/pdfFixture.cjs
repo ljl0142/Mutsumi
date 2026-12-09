@@ -4,13 +4,19 @@ function text(x, y, value, size = 11, font = "F1") {
 }
 
 function makePdf(pages) {
-  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Italic >>"];
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>", "",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Italic >>",
+    "<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UCS2-H /DescendantFonts [6 0 R] >>",
+    "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> /DW 1000 >>"
+  ];
   const kids = [];
   for (const { width, height, commands } of pages) {
     const page = objects.length + 1;
     const contents = commands.join("\n") + "\n";
     kids.push(`${page} 0 R`);
-    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${page + 1} 0 R >>`);
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents ${page + 1} 0 R >>`);
     objects.push(`<< /Length ${Buffer.byteLength(contents)} >>\nstream\n${contents}endstream`);
   }
   objects[1] = `<< /Type /Pages /Kids [${kids.join(" ")}] /Count ${kids.length} >>`;
@@ -56,4 +62,17 @@ function fixture() {
   ]);
 }
 
-module.exports = { fixture };
+function translationFixture() {
+  const cjkText = (y, value) => `BT /F3 14 Tf 90 ${y} Td <${Buffer.from(value, "utf16le").swap16().toString("hex")}> Tj ET`;
+  return makePdf([{
+    width: 560, height: 520,
+    commands: [
+      cjkText(420, "1维的数组"),
+      cjkText(403, "求取最大值"),
+      text(90, 386, "Find the maximum value.", 14),
+      text(90, 369, "Bonjour tout le monde.", 14)
+    ]
+  }]);
+}
+
+module.exports = { fixture, translationFixture };

@@ -5,6 +5,7 @@ const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron")
 const { readDocument, writeDocument } = require("./documentStorage.cjs");
 const { extractPageTextWithPdfium, renderPageWithPdfium, selectTextWithPdfium } = require("./pdfiumText.cjs");
 const { configuredServiceUrl, getFreeQuota, runFreeAssistant } = require("./freeAssistant.cjs");
+const { titleBarOptions, bindTitleBarTheme } = require("./windowTitleBar.cjs");
 
 const isDev = process.env.NODE_ENV === "development" || process.env.ELECTRON_START_URL;
 const devUrl = process.env.ELECTRON_START_URL || "http://127.0.0.1:5173";
@@ -210,7 +211,7 @@ function createSplashWindow() {
     frame: false,
     show: true,
     alwaysOnTop: true,
-    title: "Mutsumi",
+    title: "Mumi",
     icon: iconPath(),
     backgroundColor: "#ffffff",
     webPreferences: {
@@ -299,7 +300,7 @@ function createSplashWindow() {
         <div class="wrap">
           <div class="mark">${splashIcon ? `<img src="${splashIcon}" alt="" />` : ""}</div>
           <div>
-            <strong>Mutsumi</strong>
+            <strong>Mumi</strong>
             <span>正在启动...</span>
           </div>
           <div class="bar"></div>
@@ -319,9 +320,10 @@ function createWindow() {
     minWidth: 980,
     minHeight: 680,
     show: false,
-    title: "Mutsumi",
+    title: "Mumi",
     icon: iconPath(),
     backgroundColor: "#ffffff",
+    ...titleBarOptions,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
@@ -330,6 +332,7 @@ function createWindow() {
     }
   });
 
+  bindTitleBarTheme(win);
   win.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
     return { action: "deny" };

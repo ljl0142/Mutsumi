@@ -33,6 +33,8 @@ import { collectMathSelectionUnits, displayMathAtPoint, findFractionBar, mathDra
 import type { MathSelectionUnit } from "./pdfMathSelection";
 import { pdfjsLib } from "./pdfWorker";
 import { appBridge, getPaperKey, storage } from "./storage";
+import { planTranslation } from "./translationDirection";
+import type { TranslationDirection } from "./translationDirection";
 import type {
   AnnotationKind,
   AnnotationRect,
@@ -155,7 +157,6 @@ function loadAppLanguage(): AppLanguage {
 type TranslationParams = Record<string, string | number>;
 
 const englishTranslations: Record<string, string> = {
-  localWorkspace: "Local PDF reading workspace",
   settings: "Settings",
   openPdf: "Open PDF",
   exportPdf: "Export PDF",
@@ -229,19 +230,19 @@ const englishTranslations: Record<string, string> = {
   interfaceLanguage: "Interface language",
   aiAssistant: "AI assistant",
   freeQuotaDescription: "Cloud translation and questions use this quota",
-  freeQuota: "Mutsumi free quota",
+  freeQuota: "Mumi free quota",
   freeQuotaRemaining: "{remaining} of {limit} requests remaining this month",
   freeQuotaUnavailable: "Free quota is currently unavailable",
   dataDirectory: "Data directory",
-  dataDirectoryDescription: "Choose where Mutsumi stores notes, settings, models, and cache",
+  dataDirectoryDescription: "Choose where Mumi stores notes, settings, models, and cache",
   currentLocation: "Current location",
   usingDefaultLocation: "Default location",
   usingCustomLocation: "Custom location",
   chooseLocation: "Choose location",
   migrateData: "Migrate existing data",
-  restartToApply: "Mutsumi will restart to apply the new location",
+  restartToApply: "Mumi will restart to apply the new location",
   updatingLocation: "Updating...",
-  dataDirectorySaved: "Data location updated. Restarting Mutsumi...",
+  dataDirectorySaved: "Data location updated. Restarting Mumi...",
   dataDirectoryUnavailable: "This build cannot change the data directory yet.",
   selectDirectoryFailed: "Could not change the data directory.",
   nestedDataDirectoryError: "Please choose a folder outside the current data directory.",
@@ -278,15 +279,17 @@ const englishTranslations: Record<string, string> = {
   localModelNotice: "The local model may take longer to load the first time.",
   cloudQuestionRequired: "Questions require an available cloud model.",
   localTranslationUnavailable: "Local translation is not available in this environment.",
+  translationLanguageUnsupported: "Translation only supports Chinese and English at the moment.",
+  translationLanguageUndetermined: "Could not identify the language. Select a longer passage in Chinese or English.",
   cloudUnavailable: "No cloud model channel is available in this environment.",
   genericFailure: "Processing failed.",
-  freeQuotaExhausted: "Your Mutsumi free quota has been used up for this month.",
-  freeServiceUnavailable: "The Mutsumi AI service is temporarily unavailable. Please try again later.",
+  freeQuotaExhausted: "Your Mumi free quota has been used up for this month.",
+  freeServiceUnavailable: "The Mumi AI service is temporarily unavailable. Please try again later.",
   noteSheetTitle: "Page {page} note sheet {index}"
 };
 
 const chineseTranslations: Record<string, string> = {
-  localWorkspace: "简洁的PDF阅读器", settings: "设置", openPdf: "打开 PDF", exportPdf: "导出 PDF",
+  settings: "设置", openPdf: "打开 PDF", exportPdf: "导出 PDF",
   previousPage: "上一页", pageNumber: "页码", nextPage: "下一页", zoomOut: "缩小", zoomIn: "放大", rotate: "旋转",
   viewMode: "显示方式", pages: "页数", singlePage: "单页", doublePage: "双页", navigation: "方式", paged: "翻页", scroll: "滚动",
   annotationToolbar: "标注工具栏", annotationColor: "标注颜色 {color}", highlight: "高亮", underline: "下划线", select: "选择",
@@ -307,13 +310,13 @@ const chineseTranslations: Record<string, string> = {
   chooseLanguage: "选择界面语言", interfaceLanguage: "界面语言", aiAssistant: "AI 助手", freeQuotaDescription: "云端翻译和提问使用此额度",
   freeQuota: "免费额度", freeQuotaRemaining: "本月剩余 {remaining} / {limit} 次", freeQuotaUnavailable: "暂不可用",
   dataDirectory: "数据目录",
-  dataDirectoryDescription: "选择 Mutsumi 保存注释、设置、模型和缓存的位置",
+  dataDirectoryDescription: "选择 Mumi 保存注释、设置、模型和缓存的位置",
   currentLocation: "当前位置",
   usingDefaultLocation: "默认位置",
   usingCustomLocation: "自定义位置",
   chooseLocation: "选择位置",
   migrateData: "迁移现有数据",
-  restartToApply: "更改后 Mutsumi 会自动重启生效",
+  restartToApply: "更改后 Mumi 会自动重启生效",
   updatingLocation: "正在更新...",
   dataDirectorySaved: "数据目录已更新，正在重启...",
   dataDirectoryUnavailable: "当前版本暂不支持修改数据目录",
@@ -330,6 +333,8 @@ const chineseTranslations: Record<string, string> = {
   selectPdfError: "请选择 PDF 文件。", loadPdfError: "PDF 加载失败，请换一个文件试试。", enterQuestionError: "请先输入问题。",
   localModelNotice: "首次加载本地模型会稍慢。", cloudQuestionRequired: "提问需要选择可用的云端模型。",
   localTranslationUnavailable: "当前环境没有可用的本地翻译能力。", cloudUnavailable: "当前环境没有可用的云端模型通道。",
+  translationLanguageUnsupported: "暂不支持该语言，目前仅支持中英互译。",
+  translationLanguageUndetermined: "暂无法识别选文语言。目前仅支持中英互译，请选择稍长的文本。",
   genericFailure: "处理失败", freeQuotaExhausted: "本月免费额度已用完",
   freeServiceUnavailable: "AI服务暂时不可用，请稍后重试。", noteSheetTitle: "第 {page} 页笔记纸 {index}"
 };
@@ -487,21 +492,22 @@ type AppShellStyle = CSSProperties & {
 };
 
 function getAppMetrics() {
+  const height = document.getElementById("root")?.clientHeight ?? window.innerHeight;
   if (!window.pdfReadingStorage) {
     return {
       scale: 1,
       width: window.innerWidth,
-      height: window.innerHeight
+      height
     };
   }
 
   const widthRatio = window.innerWidth / desktopReferenceSize.width;
-  const heightRatio = window.innerHeight / desktopReferenceSize.height;
+  const heightRatio = height / desktopReferenceSize.height;
   const scale = Math.min(1, Math.max(0.68, Math.min(widthRatio, heightRatio)));
   return {
     scale,
     width: window.innerWidth / scale,
-    height: window.innerHeight / scale
+    height: height / scale
   };
 }
 
@@ -539,6 +545,12 @@ function getUserFacingErrorMessage(errorValue: unknown) {
 }
 
 function localizeErrorMessage(language: AppLanguage, message: string) {
+  if (message === "LOCAL_TRANSLATION_MODEL_MISSING") {
+    return language === "en" ? "The language model for this translation is missing." : "当前缺少此翻译方向的本地语言模型。";
+  }
+  if (message === "LOCAL_TRANSLATION_UNUSABLE" || message === "not a string") {
+    return language === "en" ? "The local model could not translate this selection. Try selecting a complete sentence." : "本地模型未能翻译这段选文。可以试试选中完整句子。";
+  }
   if (message === "ASSISTANT_UNKNOWN_PROVIDER") {
     return language === "en" ? "Unknown cloud model." : "未知云端模型。";
   }
@@ -583,23 +595,26 @@ function getBrowserTranslator() {
   return host.Translator;
 }
 
-async function runLocalTranslation(text: string, sourceLanguage: string, targetLanguage: string) {
-  if (window.pdfReadingTranslator) {
-    const translator = window.pdfReadingTranslator;
-    return translateWithProtectedNotation(text, (input) => translator.translate({ text: input, sourceLanguage, targetLanguage }));
+async function runLocalTranslation(text: string, { sourceLanguage, targetLanguage }: TranslationDirection) {
+  const desktopTranslator = window.pdfReadingTranslator;
+  let translation: string;
+  if (desktopTranslator) {
+    translation = await translateWithProtectedNotation(text, (input) => desktopTranslator.translate({ text: input, sourceLanguage, targetLanguage }));
+  } else {
+    const translatorApi = getBrowserTranslator();
+    if (!translatorApi?.create) throw new Error("当前环境没有可用的本地翻译能力。");
+    const translator = await translatorApi.create({ sourceLanguage, targetLanguage });
+    try {
+      translation = await translateWithProtectedNotation(text, (input) => translator.translate(input));
+    } finally {
+      translator.destroy?.();
+    }
   }
 
-  const translatorApi = getBrowserTranslator();
-  if (!translatorApi?.create) {
-    throw new Error("当前环境没有可用的本地翻译能力。");
+  if (!translation.trim() || (!/\p{L}/u.test(translation) && /([^\p{L}\p{N}\s])(?:\s*\1){5}/u.test(translation))) {
+    throw new Error("LOCAL_TRANSLATION_UNUSABLE");
   }
-
-  const translator = await translatorApi.create({ sourceLanguage, targetLanguage });
-  try {
-    return await translateWithProtectedNotation(text, (input) => translator.translate(input));
-  } finally {
-    translator.destroy?.();
-  }
+  return translation;
 }
 
 async function translateWithProtectedNotation(text: string, translateText: (input: string) => Promise<string>) {
@@ -636,14 +651,14 @@ async function translateWithProtectedNotation(text: string, translateText: (inpu
   return translatedParts.join("");
 }
 
-async function runCloudAssistant(draft: AssistantDraft, settings: AssistantSettings) {
+async function runCloudAssistant(draft: AssistantDraft, targetLanguage: string) {
   if (!window.pdfReadingAssistant) throw new Error("当前环境没有可用的云端模型通道。");
   return window.pdfReadingAssistant.run({
     mode: draft.mode,
     text: draft.text,
     page: draft.page,
     question: draft.question,
-    targetLanguage: settings.targetLanguage
+    targetLanguage
   });
 }
 
@@ -2011,6 +2026,13 @@ export function App() {
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = appTheme;
+    if (window.pdfReadingApp?.setTitleBarColors) {
+      const theme = getComputedStyle(document.documentElement);
+      window.pdfReadingApp.setTitleBarColors({
+        color: theme.getPropertyValue("--chrome").trim(),
+        symbolColor: theme.getPropertyValue("--text").trim()
+      });
+    }
     try {
       window.localStorage.setItem(appThemeStorageKey, appTheme);
     } catch {
@@ -2073,12 +2095,13 @@ export function App() {
   );
 
   useEffect(() => {
-    if (!window.pdfReadingStorage) return;
-
+    const root = document.getElementById("root");
+    if (!window.pdfReadingStorage || !root) return;
     const updateScale = () => setAppMetrics(getAppMetrics());
     updateScale();
-    window.addEventListener("resize", updateScale);
-    return () => window.removeEventListener("resize", updateScale);
+    const observer = new ResizeObserver(updateScale);
+    observer.observe(root);
+    return () => observer.disconnect();
   }, []);
   const searchResults = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -2589,46 +2612,57 @@ export function App() {
 
     const provider: AssistantDraft["provider"] =
       assistantDraft.mode === "ask" || assistantSettings.providerMode !== "local" ? "cloud" : "local";
-    const shouldShowLocalTranslationNotice =
-      provider === "local" && assistantDraft.mode === "translate" && !hasShownLocalTranslationNoticeRef.current;
-    if (shouldShowLocalTranslationNotice) hasShownLocalTranslationNoticeRef.current = true;
     setAssistantDraft({
       ...assistantDraft,
       status: "loading",
       error: "",
       result: "",
       provider,
-      notice: shouldShowLocalTranslationNotice ? t("localModelNotice") : ""
+      notice: ""
     });
 
+    const showLocalTranslationNotice = () => {
+      const firstLoad = !hasShownLocalTranslationNoticeRef.current;
+      if (firstLoad) hasShownLocalTranslationNoticeRef.current = true;
+      updateDraft({ provider: "local", notice: firstLoad ? t("localModelNotice") : "" });
+    };
+
+    let direction: TranslationDirection | undefined;
+    let requestedCloud = false;
     try {
-      const result =
-        provider === "cloud"
-          ? await runCloudAssistant(assistantDraft, assistantSettings)
-          : assistantDraft.mode === "translate"
-            ? await runLocalTranslation(
-                assistantDraft.text,
-                assistantSettings.sourceLanguage,
-                assistantSettings.targetLanguage
-              )
-            : await Promise.reject(new Error(t("cloudQuestionRequired")));
+      if (assistantDraft.mode === "translate") {
+        const plan = await planTranslation(assistantDraft.text);
+        if (!isCurrent()) return;
+        if (plan === "notation") {
+          updateDraft({ status: "done", result: assistantDraft.text, provider: null, notice: "" });
+          return;
+        }
+        if (plan === "unsupported" || plan === "undetermined") {
+          updateDraft({
+            status: "error",
+            error: t(plan === "unsupported" ? "translationLanguageUnsupported" : "translationLanguageUndetermined"),
+            provider: null,
+            notice: ""
+          });
+          return;
+        }
+        direction = plan;
+      }
+
+      requestedCloud = provider === "cloud";
+      if (direction && !requestedCloud) showLocalTranslationNotice();
+      const result = direction && !requestedCloud
+        ? await runLocalTranslation(assistantDraft.text, direction)
+        : await runCloudAssistant(assistantDraft, direction?.targetLanguage ?? assistantSettings.targetLanguage);
 
       complete(result, provider);
     } catch (errorValue) {
       if (!isCurrent()) return;
       const message = localizeErrorMessage(appLanguage, getUserFacingErrorMessage(errorValue));
-      if (assistantSettings.providerMode === "auto" && provider === "cloud" && assistantDraft.mode === "translate") {
+      if (direction && requestedCloud && assistantSettings.providerMode === "auto") {
         try {
-          const shouldShowFallbackNotice = !hasShownLocalTranslationNoticeRef.current;
-          if (shouldShowFallbackNotice) hasShownLocalTranslationNoticeRef.current = true;
-          if (shouldShowFallbackNotice) {
-            updateDraft({ provider: "local", notice: t("localModelNotice") });
-          }
-          const result = await runLocalTranslation(
-            assistantDraft.text,
-            assistantSettings.sourceLanguage,
-            assistantSettings.targetLanguage
-          );
+          showLocalTranslationNotice();
+          const result = await runLocalTranslation(assistantDraft.text, direction);
           complete(result, "local");
           return;
         } catch {
@@ -2638,7 +2672,7 @@ export function App() {
 
       updateDraft({ status: "error", result: "", error: message, provider, notice: "" });
     } finally {
-      if (provider === "cloud" && isCurrent()) {
+      if (requestedCloud && isCurrent()) {
         window.pdfReadingAssistant?.quota().then((quota) => {
           if (isCurrent()) setFreeQuota(quota);
         }).catch(() => undefined);
@@ -2752,16 +2786,13 @@ export function App() {
       <header className="top-bar">
         <div className="brand-block">
           <img className="brand-icon" src={appIconUrl} alt="" />
-          <div>
-            <strong>Mutsumi</strong>
-            <span>{paper ? paper.name : t("localWorkspace")}</span>
-          </div>
           <button className="brand-open-button" title={t("settings")} onClick={() => setSettingsOpen(true)}>
             <SlidersHorizontal size={17} />
           </button>
           <button className="brand-open-button" title={t("openPdf")} onClick={() => fileInputRef.current?.click()}>
             <FolderOpen size={17} />
           </button>
+          {paper && <span className="brand-file-name">{paper.name}</span>}
         </div>
 
         <div className="toolbar">

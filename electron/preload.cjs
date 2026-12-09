@@ -65,6 +65,9 @@ contextBridge.exposeInMainWorld("pdfReadingApp", {
   ready() {
     ipcRenderer.send("app:renderer-ready");
   },
+  setTitleBarColors(colors) {
+    ipcRenderer.send("app:set-title-bar-colors", colors);
+  },
   getDataDirectory() {
     return ipcRenderer.invoke("app:get-data-directory");
   },

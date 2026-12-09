@@ -90,7 +90,31 @@ function queryArgosPackageDir(python) {
   const fallback = path.join(process.env.USERPROFILE || "", ".local", "share", "argos-translate", "packages");
   if (hasPackages(fallback)) return fallback;
 
-  throw new Error(result.stderr.trim() || "Unable to find Argos language packages.");
+  return null;
+}
+
+function prepareLanguagePackages(python) {
+  fs.mkdirSync(runtimePackageDir, { recursive: true });
+  const source = queryArgosPackageDir(python);
+  if (source && fs.realpathSync(source) !== fs.realpathSync(runtimePackageDir)) {
+    for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+      const target = path.join(runtimePackageDir, entry.name);
+      if (entry.isDirectory() && !fs.existsSync(target)) copyDirectory(path.join(source, entry.name), target);
+    }
+  }
+
+  const result = run(python, [path.join(__dirname, "prepare-argos-models.py")], {
+    env: {
+      ...process.env,
+      PYTHONIOENCODING: "utf-8",
+      PYTHONUTF8: "1",
+      XDG_CONFIG_HOME: path.join(root, ".argos-config"),
+      XDG_DATA_HOME: path.join(root, ".argos-data"),
+      XDG_CACHE_HOME: path.join(root, ".argos-cache"),
+      ARGOS_PACKAGES_DIR: runtimePackageDir
+    }
+  });
+  if (result.stdout.trim()) console.log(result.stdout.trim());
 }
 
 function main() {
@@ -143,15 +167,7 @@ function main() {
     console.log("Reusing existing local translator executable.");
   }
 
-  const packageDir = queryArgosPackageDir(python);
-  if (!fs.existsSync(packageDir)) {
-    throw new Error(`Argos package directory not found: ${packageDir}`);
-  }
-
-  console.log(`Copying Argos packages from ${packageDir}`);
-  removeIfExists(runtimePackageDir);
-  fs.mkdirSync(runtimePackageDir, { recursive: true });
-  copyDirectory(packageDir, runtimePackageDir);
+  prepareLanguagePackages(python);
 
   console.log("Local translator runtime is ready.");
   console.log(runtimeRoot);

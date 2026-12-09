@@ -76,8 +76,8 @@ button:disabled {
 
 .brand-icon {
   flex: 0 0 auto;
-  width: 24px;
-  height: 24px;
+  width: 32px;
+  height: 32px;
   object-fit: contain;
 }
 
@@ -90,16 +90,8 @@ button:disabled {
   border-radius: 7px;
 }
 
-.brand-block div {
-  display: grid;
+.brand-file-name {
   min-width: 0;
-}
-
-.brand-block strong {
-  font-size: 14px;
-}
-
-.brand-block span {
   overflow: hidden;
   color: var(--text-secondary);
   font-size: 12px;
@@ -1293,9 +1285,12 @@ textarea {
 
 .ai-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 12px;
   min-height: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
   overflow-y: auto;
   padding-right: 4px;
   scrollbar-gutter: stable;
@@ -1393,6 +1388,10 @@ textarea {
   background: var(--surface);
   font-size: 12px;
   line-height: 1.5;
+}
+
+.ai-question-input:focus-visible {
+  outline-offset: -2px;
 }
 
 .ai-settings {

@@ -1,3 +1,9 @@
+function encodeTranslatorRequest(request) {
+  // Older frozen Python workers can read stdin with the Windows code page.
+  // ASCII JSON escapes preserve UTF-16 code units across either encoding.
+  return JSON.stringify(request).replace(/[^\x00-\x7f]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 function connectTranslatorWorker(child, timeoutMs, onClose) {
   const pending = [];
   let buffer = "";
@@ -54,7 +60,7 @@ function connectTranslatorWorker(child, timeoutMs, onClose) {
     translate(request) {
       if (closedError) return Promise.reject(closedError);
       return new Promise((resolve, reject) => {
-        const input = `${JSON.stringify(request)}\n`;
+        const input = `${encodeTranslatorRequest(request)}\n`;
         const timer = setTimeout(() => {
           // The bundled executable replies in order without IDs. Retire the
           // entire process when its queue can no longer be matched safely.
@@ -67,4 +73,4 @@ function connectTranslatorWorker(child, timeoutMs, onClose) {
   };
 }
 
-module.exports = { connectTranslatorWorker };
+module.exports = { connectTranslatorWorker, encodeTranslatorRequest };

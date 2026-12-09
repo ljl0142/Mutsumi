@@ -2,7 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const electron = require("electron");
-const { connectTranslatorWorker } = require("./translatorWorker.cjs");
+const { connectTranslatorWorker, encodeTranslatorRequest } = require("./translatorWorker.cjs");
 
 const app = electron.app ?? {
   isPackaged: false,
@@ -133,7 +133,7 @@ function runTranslatorProcess(command, args, request) {
       reject(new Error(stderr.trim() || `本地翻译进程已退出：${code}`));
     });
 
-    child.stdin.end(JSON.stringify(request));
+    child.stdin.end(encodeTranslatorRequest(request));
   });
 }
 
@@ -209,7 +209,7 @@ async function translateWithArgosPython(request) {
     try {
       return await getTranslatorWorker(command, args).translate(request);
     } catch (error) {
-      if (error.code === "TRANSLATION_TIMEOUT") throw error;
+      if (error.code === "TRANSLATION_TIMEOUT" || error.message.startsWith("Missing Argos language package:")) throw error;
       lastError = error;
     }
   }
@@ -235,9 +235,10 @@ async function translateLocally(request) {
 
     return await translateWithArgosPython(request);
   } catch (error) {
-    throw new Error(
-      `${error.message}\n\n本地翻译运行时未就绪。开发期请安装 .venv-argos，发布版会内置 translator runtime。`
-    );
+    if (error.message.startsWith("Missing Argos language package:")) {
+      throw new Error("LOCAL_TRANSLATION_MODEL_MISSING");
+    }
+    throw error;
   }
 }
 
