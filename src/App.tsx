@@ -29,6 +29,8 @@ import {
   ZoomOut
 } from "lucide-react";
 import appIconUrl from "../build/icon.png";
+import { version as appVersion } from "../package.json";
+import { aboutInfo } from "./aboutInfo";
 import { inkBounds, InkStroke, rotateInkPoint } from "./InkStroke";
 import { collectMathSelectionUnits, displayMathAtPoint, findFractionBar, mathDragRange, rejoinDetachedScripts } from "./pdfMathSelection";
 import type { MathSelectionUnit } from "./pdfMathSelection";
@@ -230,6 +232,11 @@ const englishTranslations: Record<string, string> = {
   translate: "Translate",
   ask: "Ask",
   closeSettings: "Close settings",
+  aboutMumi: "About Mumi",
+  softwareName: "Full software name",
+  softwareVersion: "Version",
+  developerName: "Developer",
+  copyrightHolder: "Copyright holder",
   theme: "Theme",
   defaultTheme: "Default (Light)",
   roseTheme: "Freshwater Rose",
@@ -317,6 +324,8 @@ const chineseTranslations: Record<string, string> = {
   emptyNoteSheet: "还没有笔记纸。点击添加，记录推导、代码或公式", resizeNoteSheet: "拖拽调整笔记纸高度",
   deleteNoteSheet: "删除笔记纸", copy: "复制", translate: "翻译", ask: "提问",
   closeSettings: "关闭设置", theme: "主题", defaultTheme: "默认（浅色）", roseTheme: "淡水玫瑰",
+  aboutMumi: "关于 Mumi", softwareName: "软件全称", softwareVersion: "版本",
+  developerName: "开发者", copyrightHolder: "著作权人",
   summerNightTheme: "夏夜冷梦", morningGoldTheme: "晨雾凝金", pineTheme: "青山松柏", language: "语言",
   chooseLanguage: "选择界面语言", interfaceLanguage: "界面语言", aiAssistant: "AI 助手", freeQuotaDescription: "云端翻译和提问使用此额度",
   freeQuota: "免费额度", freeQuotaRemaining: "本月剩余 {remaining} / {limit} 次", freeQuotaUnavailable: "暂不可用",
@@ -4914,6 +4923,22 @@ function SettingsDialog({
             </div>
           </div>
         </div>
+
+        <section className="settings-section" aria-labelledby="settings-about-heading">
+          <div className="settings-section-title">
+            <h3 id="settings-about-heading">{t("aboutMumi")}</h3>
+          </div>
+          <dl className="settings-about">
+            <dt>{t("softwareName")}</dt>
+            <dd>{aboutInfo.softwareName}</dd>
+            <dt>{t("softwareVersion")}</dt>
+            <dd>{appVersion}</dd>
+            <dt>{t("developerName")}</dt>
+            <dd>{aboutInfo.developerName}</dd>
+            <dt>{t("copyrightHolder")}</dt>
+            <dd>{aboutInfo.copyrightHolder}</dd>
+          </dl>
+        </section>
       </section>
     </div>
   );
