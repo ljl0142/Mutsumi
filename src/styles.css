@@ -1687,6 +1687,23 @@ textarea {
   font-size: 14px;
 }
 
+.settings-about {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.settings-about dt {
+  color: var(--text-secondary);
+}
+
+.settings-about dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .settings-section-title span,
 .settings-card-heading span {
   color: var(--text-muted);
