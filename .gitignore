@@ -11,6 +11,7 @@ __pycache__/
 !.env.example
 
 *.local
+/src/aboutInfo.local.json
 
 npm-debug.log*
 yarn-debug.log*
